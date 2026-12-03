@@ -2,6 +2,11 @@
 
 > **Purpose:** public-safe incremental handoff, not a transcript or private-memory export. **Source of truth:** latest live `main` and Git tree, validated `catalog.json` and `toolsets.json`, tests and CI. **Baseline BEFORE this handoff:** `8e1d1250edef433a96392815bbe9b6c689218c75`; later commits supersede it. Repository visibility: **PUBLIC**. Do NOT upload internal employer data, server IP/credentials, chat transcripts, personal memories or third-party vendor binaries.
 
+## Current open items (2026-12-03)
+
+- PR #141 (`feat/aegis-window-layout-20261118`, optional PS2-targeted window arranger): checks green, not reviewed; real PS2/CLR2 integration is `NOT_RUN` (`docs/AEGIS.md` on the branch). Needs review and an owner decision.
+- Issues #25, #27, #36: final-user acceptance items (see each issue's 2026-11-01 ownership note). The checkpoint row below ("0 open") is historical.
+
 ## Start here — authority and reading order
 
 1. [Latest new-chat prompt](START_NEW_CHAT_PORTAKIT_20261023.md).

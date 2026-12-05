@@ -345,6 +345,42 @@ catch { if ($_.Exception.Message -match 'interactive console input') { exit 0 };
             Assert-Menu ($probe.ExitCode -eq 0) ('Redirected input reached startup or dispatch: '+$probe.ExitCode)
         } finally { $probe.Dispose() }
     }
+    Case-Menu 'M22' 'DataDirectory normalizes dot components and rejects trailing dots and spaces within Windows paths' {
+        Fixture-Menu {param($s,$package,$directory)
+            Push-Location -LiteralPath $directory
+            try {
+                Assert-Menu ((Get-AegisMenuDataDirectory $package '.') -eq $directory) 'Relative dot was not normalized.'
+                Assert-Menu ((Get-AegisMenuDataDirectory $package (Join-Path $directory '.')) -eq $directory) 'Absolute dot was not normalized.'
+                if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+                    foreach ($tail in @('user.\nested','user \nested','user./nested','user /nested')) {
+                        Reject-Menu { Initialize-AegisMenuData $package ($directory+[IO.Path]::DirectorySeparatorChar+$tail) }
+                    }
+                    Assert-Menu (-not [IO.Directory]::Exists((Join-Path $directory 'user'))) 'A rejected component created a normalized directory.'
+                }
+            } finally { Pop-Location }
+        }
+    }
+    Case-Menu 'M23' 'Menu reset is available while pending and delegates confirmation to the engine' {
+        Fixture-Menu {param($s,$package,$directory)
+            $s.LastReport=@{Status='BlockedPending';ExitCode=3;PendingCount=1}
+            $script:resetMenuInput=0
+            function Read-AegisMenuInput {
+                param($Prompt)
+                $script:resetMenuInput++
+                if ($script:resetMenuInput -eq 1) { return 'X' }
+                if ($script:resetMenuInput -eq 2) { return 'Q' }
+                throw (New-Object IO.EndOfStreamException 'End of synthetic input.')
+            }
+            $s.EngineInvoker={
+                param($Path,$Parameters)
+                [void]$script:menuCalls.Add($Parameters)
+                return @{Status='PendingReset';ExitCode=0;PendingCount=0}
+            }
+            Invoke-AegisMenuLoop $s
+            Assert-Menu ($script:menuCalls.Count -eq 1 -and $script:menuCalls[0].Action -eq 'Inspect' -and $script:menuCalls[0].ResetPendingMove) 'Menu did not route X to the engine reset switch.'
+            Assert-Menu (-not (Test-AegisMenuPending $s)) 'Successful reset left the menu blocked.'
+        }
+    }
     $passed=@($menuResults | Where-Object {$_.Status -eq 'PASS'}).Count
     $summary=New-Object PSObject -Property @{Total=$menuResults.Count;Passed=$passed;Failed=($menuResults.Count-$passed);Cases=$menuResults.ToArray();ProductSha256=(Hash-Menu $ProductPath);MenuSha256=(Hash-Menu $MenuPath);EngineVersion=[string]$PSVersionTable.PSVersion;ClrVersion=[string][Environment]::Version;ActualPS2Execution='NOT_RUN';ActualWindowsUI='NOT_RUN';Boundary='Actual menu loop with synthetic console/engine/editor; isolated filesystem and process mutex checks only'}
     if ($ReportPath -ne '') {$summary | Export-Clixml -Path $ReportPath -Depth 8}

@@ -18,21 +18,41 @@
 }
 
 function Get-AegisSharedMovePath {
-    # The Local mutex and this machine-wide file both use the Windows session.
-    # The file survives the last host exiting. Access failures stop geometry.
-    $root=[Environment]::GetFolderPath([Environment+SpecialFolder]::CommonApplicationData)
+    # Hosts share this file within the current user's Windows session.
+    $root=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
     if ([string]::IsNullOrEmpty($root)) { throw 'Shared Aegis session storage is unavailable.' }
     $process=[Diagnostics.Process]::GetCurrentProcess()
     try { $directory=[IO.Path]::Combine($root,('PortaKit-Aegis-Session-'+$process.SessionId)) }
     finally { $process.Dispose() }
-    return [IO.Path]::Combine($directory,'pending-move.xml')
+    return (Get-AegisLocalPath ([IO.Path]::Combine($directory,'pending-move.xml')))
+}
+
+function Reset-AegisPendingMove {
+    param([string]$Path)
+    $report=New-AegisReport 'Inspect' $false
+    Assert-AegisPlainPath $Path
+    Assert-AegisConsoleInput
+    $answer=Read-Host ('Check the affected windows first. An OS move can still complete after reset. Type RESET to delete '+$Path)
+    if ([string]$answer -cne 'RESET') {
+        $report.Status='ResetCancelled';$report.ExitCode=1;$report.Detail='Pending move reset cancelled.'
+        return $report
+    }
+    Assert-AegisPlainPath $Path
+    try { [IO.File]::Delete($Path) } catch [IO.DirectoryNotFoundException] { }
+    foreach ($entry in $global:AegisPendingMoves) {
+        if (-not [string]::IsNullOrEmpty($entry.SharedId)) { $entry.Pending=$false;$entry.Unavailable=$true }
+    }
+    $global:AegisPendingMoves=@($global:AegisPendingMoves | Where-Object { $null -ne $_ -and $_.Pending })
+    $report.Status='PendingReset';$report.ExitCode=0;$report.Detail='Pending move record cleared.'
+    $report.PendingCount=$global:AegisPendingMoves.Count
+    return $report
 }
 
 function Invoke-AegisMain {
     param($Arguments,$BoundParameters,[string]$SourcePath)
     Set-StrictMode -Off
     $actionName=[string]$Arguments.Action
-    if ($actionName -eq 'SelfTest') {
+    if ($actionName -eq 'SelfTest' -and -not $Arguments.ResetPendingMove) {
         $global:AegisLastExitCode=2
         $testPath=Join-Path (Join-Path (Split-Path -Parent $SourcePath) 'tests') 'Test-AegisV4.ps1'
         if (-not (Test-Path -LiteralPath $testPath -PathType Leaf)) { throw 'SelfTest requires the full package tests directory.' }
@@ -44,6 +64,7 @@ function Invoke-AegisMain {
     $mutex=$null;$ownsMutex=$false;$dpi=$null;$result=$null
     $totalTimer=[Diagnostics.Stopwatch]::StartNew()
     try {
+        if ($Arguments.ResetPendingMove -and ($actionName -ne 'Inspect' -or $Arguments.Preview)) { throw 'ResetPendingMove requires Inspect without Preview.' }
         if ($Arguments.OverwriteProfile -and $actionName -ne 'SaveProfile') { throw 'OverwriteProfile applies only to SaveProfile.' }
         if ($actionName -eq 'SaveProfile' -or $actionName -eq 'LoadProfile') {
             if ($Arguments.Preview) { throw 'Preview applies only to window actions.' }
@@ -55,20 +76,27 @@ function Invoke-AegisMain {
         } else {
             if (-not [string]::IsNullOrEmpty([string]$Arguments.ProfilePath)) { throw 'ProfilePath applies only to SaveProfile or LoadProfile.' }
             if ($BoundParameters.ContainsKey('Rules') -and -not [string]::IsNullOrEmpty([string]$Arguments.ConfigPath)) { throw 'Use either Rules or ConfigPath, not both.' }
-            $effectiveRules=@();$effectiveOptions=@{}
-            if ($null -ne $global:AegisLayoutProfile) { Test-AegisProfile $global:AegisLayoutProfile;$effectiveRules=$global:AegisLayoutProfile.Rules;$effectiveOptions=Copy-AegisData $global:AegisLayoutProfile.Options }
-            if (-not [string]::IsNullOrEmpty([string]$Arguments.ConfigPath)) { $effectiveRules=@(Import-AegisProcessRules $Arguments.ConfigPath) }
-            elseif ($BoundParameters.ContainsKey('Rules')) { $effectiveRules=$Arguments.Rules }
-            if ($null -ne $Arguments.Options) { foreach ($key in $Arguments.Options.Keys) { $effectiveOptions[$key]=$Arguments.Options[$key] } }
-            $effectiveOptions=New-AegisOptions $effectiveOptions;$effectiveRules=@(ConvertTo-AegisRules $effectiveRules)
+            if (-not $Arguments.ResetPendingMove) {
+                $effectiveRules=@();$effectiveOptions=@{}
+                if ($null -ne $global:AegisLayoutProfile) { Test-AegisProfile $global:AegisLayoutProfile;$effectiveRules=$global:AegisLayoutProfile.Rules;$effectiveOptions=Copy-AegisData $global:AegisLayoutProfile.Options }
+                if (-not [string]::IsNullOrEmpty([string]$Arguments.ConfigPath)) { $effectiveRules=@(Import-AegisProcessRules $Arguments.ConfigPath) }
+                elseif ($BoundParameters.ContainsKey('Rules')) { $effectiveRules=$Arguments.Rules }
+                if ($null -ne $Arguments.Options) { foreach ($key in $Arguments.Options.Keys) { $effectiveOptions[$key]=$Arguments.Options[$key] } }
+                $effectiveOptions=New-AegisOptions $effectiveOptions;$effectiveRules=@(ConvertTo-AegisRules $effectiveRules)
+            }
             if (-not (Test-AegisNativeWindows)) { throw 'Window actions require an interactive Windows desktop. SelfTest and data-file actions can run on another platform.' }
             # Retains the v3 mutex name so an old copy cannot run concurrently.
             $mutex=New-Object System.Threading.Mutex ($false,'Local\Aegis_WindowLayout_v3')
             try { $ownsMutex=$mutex.WaitOne(0,$false) } catch [Threading.AbandonedMutexException] { $ownsMutex=$true }
             if (-not $ownsMutex) { throw 'Another Aegis operation is active in this session.' }
-            $dpi=Enter-AegisDpiContext
-            $result=Invoke-AegisController -Action $actionName -Options $effectiveOptions -Rules $effectiveRules -RuleIds $Arguments.RuleIds -Tier $Arguments.Tier -GroupId $Arguments.GroupId -KeepSize:([bool]$Arguments.KeepSize) -ReleaseAbsent:([bool]$Arguments.ReleaseAbsent) -Preview:([bool]$Arguments.Preview) -SharedMovePath (Get-AegisSharedMovePath)
-            $result.DpiMode=$dpi.Mode
+            $sharedMovePath=Get-AegisSharedMovePath
+            if ($Arguments.ResetPendingMove) {
+                $result=Reset-AegisPendingMove $sharedMovePath
+            } else {
+                $dpi=Enter-AegisDpiContext
+                $result=Invoke-AegisController -Action $actionName -Options $effectiveOptions -Rules $effectiveRules -RuleIds $Arguments.RuleIds -Tier $Arguments.Tier -GroupId $Arguments.GroupId -KeepSize:([bool]$Arguments.KeepSize) -ReleaseAbsent:([bool]$Arguments.ReleaseAbsent) -Preview:([bool]$Arguments.Preview) -SharedMovePath $sharedMovePath
+                $result.DpiMode=$dpi.Mode
+            }
         }
     } catch {
         $result=New-AegisReport $actionName ([bool]$Arguments.Preview)
@@ -94,6 +122,6 @@ function Invoke-AegisMain {
 }
 
 if ($Action -eq 'Library') { return }
-$aegisInvocation=@{Action=$Action;Options=$Options;Rules=$Rules;ConfigPath=$ConfigPath;ProfilePath=$ProfilePath;OverwriteProfile=[bool]$OverwriteProfile;RuleIds=$RuleIds;Tier=$Tier;GroupId=$GroupId;KeepSize=[bool]$KeepSize;ReleaseAbsent=[bool]$ReleaseAbsent;Preview=[bool]$Preview;PassThru=[bool]$PassThru}
+$aegisInvocation=@{Action=$Action;Options=$Options;Rules=$Rules;ConfigPath=$ConfigPath;ProfilePath=$ProfilePath;OverwriteProfile=[bool]$OverwriteProfile;ResetPendingMove=[bool]$ResetPendingMove;RuleIds=$RuleIds;Tier=$Tier;GroupId=$GroupId;KeepSize=[bool]$KeepSize;ReleaseAbsent=[bool]$ReleaseAbsent;Preview=[bool]$Preview;PassThru=[bool]$PassThru}
 Invoke-AegisMain -Arguments $aegisInvocation -BoundParameters $PSBoundParameters -SourcePath $MyInvocation.MyCommand.Path
 if ($ExitWithCode) { exit $global:AegisLastExitCode }

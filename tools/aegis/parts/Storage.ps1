@@ -9,7 +9,7 @@ function Get-AegisLocalPath {
         if ($location.Provider.Name -ne 'FileSystem') { throw 'Relative paths require a filesystem working directory.' }
         $Path=[IO.Path]::Combine($location.ProviderPath,$Path)
     }
-    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and $Path -match '(?:^|[\/])(?!(?:\.|\.\.)(?:[\/]|$))[^\/]*[. ](?:[\/]|$)') {
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and $Path -match '(?:^|[\\/])(?!(?:\.|\.\.)(?:[\\/]|$))[^\\/]*[. ](?:[\\/]|$)') {
         throw 'Windows path components cannot end in a dot or space.'
     }
     $full=[IO.Path]::GetFullPath($Path)
@@ -48,6 +48,12 @@ function Assert-AegisUserPath {
     }
     Assert-AegisPlainPath $PackageDirectory
     Assert-AegisPlainPath $Path
+}
+
+function Assert-AegisConsoleInput {
+    # Console.KeyAvailable checks for a console without consuming input on .NET 3.5.
+    try { [void][Console]::KeyAvailable }
+    catch { throw 'A PowerShell console host with interactive console input is required.' }
 }
 
 # END shared user path checks

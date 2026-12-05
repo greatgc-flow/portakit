@@ -17,7 +17,7 @@ function Get-AegisLocalPath {
         if ($location.Provider.Name -ne 'FileSystem') { throw 'Relative paths require a filesystem working directory.' }
         $Path=[IO.Path]::Combine($location.ProviderPath,$Path)
     }
-    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and $Path -match '(?:^|[\/])(?!(?:\.|\.\.)(?:[\/]|$))[^\/]*[. ](?:[\/]|$)') {
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and $Path -match '(?:^|[\\/])(?!(?:\.|\.\.)(?:[\\/]|$))[^\\/]*[. ](?:[\\/]|$)') {
         throw 'Windows path components cannot end in a dot or space.'
     }
     $full=[IO.Path]::GetFullPath($Path)
@@ -56,6 +56,12 @@ function Assert-AegisUserPath {
     }
     Assert-AegisPlainPath $PackageDirectory
     Assert-AegisPlainPath $Path
+}
+
+function Assert-AegisConsoleInput {
+    # Console.KeyAvailable checks for a console without consuming input on .NET 3.5.
+    try { [void][Console]::KeyAvailable }
+    catch { throw 'A PowerShell console host with interactive console input is required.' }
 }
 
 # END shared user path checks
@@ -153,19 +159,22 @@ function Get-AegisMenuProfilePath {
 function Invoke-AegisMenuAction {
     param([hashtable]$Session,[string]$Action,[string[]]$RuleIds=@(),[int]$Tier=0,[string]$GroupId='',
           [switch]$Preview,[switch]$KeepSize,[string]$ProfileName='home',[switch]$OverwriteProfile)
-    if (@('Inspect','Arrange','Return','Reflow','Undo','SaveProfile','LoadProfile','EditConfig','Quit') -notcontains $Action) { throw 'Unknown menu action.' }
+    if (@('Inspect','Arrange','Return','Reflow','Undo','SaveProfile','LoadProfile','EditConfig','ResetPendingMove','Quit') -notcontains $Action) { throw 'Unknown menu action.' }
     if (Test-AegisMenuPending $Session) {
-        if ($Action -ne 'Inspect') { throw 'A move is still unconfirmed. Keep this session open and use Inspect; closing or restarting does not cancel the OS request.' }
+        if (@('Inspect','ResetPendingMove') -notcontains $Action) { throw 'A move is still unconfirmed. Use Inspect to reconcile it or X to reset its record after checking the affected windows.' }
     }
     if ($Action -eq 'Quit') { return @{Status='Quit';ExitCode=0;PendingCount=0} }
     Assert-AegisPlainPath $Session.EnginePath
-    Assert-AegisPlainPath $Session.ConfigPath
+    if ($Action -ne 'ResetPendingMove') { Assert-AegisPlainPath $Session.ConfigPath }
     if ($Action -eq 'EditConfig') {
         & $Session.EditorInvoker $Session.ConfigPath | Out-Null
         return @{Status='ConfigOpened';ExitCode=0;PendingCount=0}
     }
     $parameters=@{Action=$Action;PassThru=$true}
-    if ($Action -eq 'SaveProfile' -or $Action -eq 'LoadProfile') {
+    if ($Action -eq 'ResetPendingMove') {
+        $parameters.Action='Inspect'
+        $parameters.ResetPendingMove=$true
+    } elseif ($Action -eq 'SaveProfile' -or $Action -eq 'LoadProfile') {
         $path=Get-AegisMenuProfilePath $Session $ProfileName
         if ($Action -eq 'SaveProfile' -and [IO.File]::Exists($path) -and -not $OverwriteProfile) { throw 'A saved layout already has this name. Confirm replacement or use another name.' }
         $parameters.ProfilePath=$path
@@ -180,7 +189,7 @@ function Invoke-AegisMenuAction {
     }
     $report=& $Session.EngineInvoker $Session.EnginePath $parameters
     if ($report -isnot [System.Collections.IDictionary] -or -not $report.Contains('ExitCode') -or -not $report.Contains('Status')) { throw 'The Aegis engine did not return a status report. Keep this session open and use Inspect.' }
-    $Session.LastReport=$report
+    if ($Action -ne 'ResetPendingMove' -or $report.ExitCode -eq 0) { $Session.LastReport=$report }
     return $report
 }
 
@@ -236,7 +245,7 @@ function Invoke-AegisMenuLoop {
     while ($true) {
         Write-Host ''
         Write-Host '1 Inspect  2 Preview Arrange  3 Arrange  4 Return  5 Return KeepSize'
-        Write-Host '6 Reflow (scope / preview choice)  7 Undo  8 Edit CSV  9 Save profile  L Load profile  Q Quit'
+        Write-Host '6 Reflow (scope / preview choice)  7 Undo  8 Edit CSV  9 Save profile  L Load profile  X Reset pending move  Q Quit'
         try {
             $choice=(Read-AegisMenuInput 'Choose').Trim().ToUpperInvariant()
             if ($choice -eq '') {
@@ -268,6 +277,7 @@ function Invoke-AegisMenuLoop {
                 '8' {$request.Action='EditConfig';Write-Host 'After editing, use Reflow to apply changed rules. Return keeps the stored policy.'}
                 '9' {$request.Action='SaveProfile'}
                 'L' {$request.Action='LoadProfile'}
+                'X' {$request.Action='ResetPendingMove'}
                 'Q' {$request.Action='Quit'}
                 default {throw 'Choose one of the displayed commands.'}
             }
@@ -291,16 +301,9 @@ function Invoke-AegisMenuLoop {
     }
 }
 
-function Assert-AegisMenuConsoleInput {
-    # IsInputRedirected is missing on .NET 3.5. Console.KeyAvailable also
-    # throws for redirected input and checks without consuming a character.
-    try { [void][Console]::KeyAvailable }
-    catch { throw 'The Aegis menu requires interactive console input.' }
-}
-
 function Start-AegisMenu {
     param([string]$PackageDirectory,[string]$Requested='')
-    Assert-AegisMenuConsoleInput
+    Assert-AegisConsoleInput
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or -not [Environment]::UserInteractive) { throw 'The menu requires an interactive Windows desktop.' }
     $lock=$null;$session=$null
     try {

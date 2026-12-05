@@ -1134,3 +1134,95 @@ exit 0
         } finally { [IO.Directory]::Delete($directory,$true) }
     }
 }
+
+Invoke-AegisV4Case 'V86' 'Inspect continues with empty, malformed or unreadable pending records and blocks writes' {
+    Invoke-AegisV4Fixture {param($f)
+        $store=Join-Path ([IO.Path]::GetTempPath()) ('aegis-corrupt-test-'+[Guid]::NewGuid().ToString('N')+'.xml')
+        try {
+            foreach ($sample in @('', '<PendingMove/>', 'locked')) {
+                [IO.File]::WriteAllText($store,$sample)
+                $lock=$null
+                try {
+                    if ($sample -eq 'locked') {
+                        $lock=New-Object IO.FileStream ($store,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+                    }
+                    $calls=$f.State.InventoryCalls
+                    $parameters=@{Options=$f.Options;Rules=$f.Rules;Backend=$script:AegisV4Backend;InventoryProvider=$script:AegisV4InventoryProvider;SharedMovePath=$store}
+                    $blocked=Invoke-AegisController -Action Arrange @parameters
+                    Assert-AegisV4 ($blocked.Status -eq 'BlockedPending' -and $blocked.ExitCode -eq 3 -and $blocked.PendingCount -eq 1) 'Unknown move record failed open.'
+                    Assert-AegisV4 ($f.State.InventoryCalls -eq $calls) 'Arrange reached inventory with an unknown move record.'
+                    $inspect=Invoke-AegisController -Action Inspect @parameters
+                    Assert-AegisV4 ($inspect.Status -eq 'BlockedPending' -and $inspect.ExitCode -eq 3 -and $inspect.PendingCount -eq 1) 'Inspect did not report the pending block.'
+                    Assert-AegisV4 ($inspect.Detail.Contains($store) -and $inspect.Detail.Contains('-ResetPendingMove')) 'Inspect omitted the record path or reset command.'
+                    Assert-AegisV4 ($f.State.InventoryCalls -eq ($calls+1) -and (Get-AegisV4Calls Move).Count -eq 0) 'Inspect skipped inventory or dispatched a move.'
+                } finally { if ($null -ne $lock) { $lock.Dispose() } }
+                Assert-AegisV4 ([IO.File]::ReadAllText($store) -ceq $sample) 'A pending record was silently removed or changed.'
+            }
+        } finally { [IO.File]::Delete($store) }
+    }
+}
+
+Invoke-AegisV4Case 'V87' 'Standalone reset requires exact confirmation and discards the record without geometry' {
+    Invoke-AegisV4Fixture {param($f)
+        $store=Join-Path ([IO.Path]::GetTempPath()) ('aegis-reset-test-'+[Guid]::NewGuid().ToString('N')+'.xml')
+        $original='corrupt pending record'
+        try {
+            [IO.File]::WriteAllText($store,$original)
+            $entry=@{Pending=$true;SharedId='mock-shared-entry';Unavailable=$false}
+            $global:AegisPendingMoves=@($entry)
+            function Test-AegisNativeWindows { return $true }
+            function Enter-AegisDpiContext { throw 'Reset must skip native initialization.' }
+            function Invoke-AegisController { throw 'Reset must skip the geometry controller.' }
+            function Get-AegisSharedMovePath { return $store }
+            function Assert-AegisConsoleInput { }
+            function Read-Host { param($Prompt) Assert-AegisV4 ($Prompt.Contains($store)) 'Reset prompt omitted the record path.';return $answer }
+            $arguments=@{Action='Inspect';ResetPendingMove=$true;PassThru=$true}
+            foreach ($answer in @($null,'','reset','NO')) {
+                $cancelled=Invoke-AegisMain $arguments @{} $ScriptPath
+                Assert-AegisV4 ($cancelled.Status -eq 'ResetCancelled' -and $cancelled.ExitCode -eq 1) 'Reset accepted missing or incorrect confirmation.'
+                Assert-AegisV4 ([IO.File]::ReadAllText($store) -ceq $original -and $entry.Pending) 'Cancelled reset changed persisted or in-memory state.'
+            }
+            $answer='RESET'
+            $reset=Invoke-AegisMain $arguments @{} $ScriptPath
+            Assert-AegisV4 ($reset.Status -eq 'PendingReset' -and $reset.ExitCode -eq 0 -and $reset.PendingCount -eq 0) ('Confirmed reset failed. '+$reset.Detail)
+            Assert-AegisV4 (-not [IO.File]::Exists($store) -and -not $entry.Pending -and $entry.Unavailable -and $global:AegisPendingMoves.Count -eq 0) 'Reset left the record or its in-memory owner pending.'
+        } finally { [IO.File]::Delete($store) }
+    }
+}
+
+Invoke-AegisV4Case 'V88' 'The pending record is stored under the current user LocalApplicationData and session' {
+    $localRoot=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+    $process=[Diagnostics.Process]::GetCurrentProcess()
+    try { $expected=Join-Path (Join-Path $localRoot ('PortaKit-Aegis-Session-'+$process.SessionId)) 'pending-move.xml' }
+    finally { $process.Dispose() }
+    Assert-AegisV4 ((Get-AegisSharedMovePath) -eq $expected) 'Pending move record was not scoped to the current user and session.'
+}
+
+Invoke-AegisV4Case 'V89' 'Inspect and reset refuse a pending record reached through a junction' {
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return }
+    Invoke-AegisV4Fixture {param($f)
+        $root=Join-Path ([IO.Path]::GetTempPath()) ('aegis-record-link-'+[Guid]::NewGuid().ToString('N'))
+        $target=Join-Path $root 'target';$link=Join-Path $root 'link'
+        [void][IO.Directory]::CreateDirectory($target)
+        $realStore=Join-Path $target 'pending-move.xml'
+        $store=Join-Path $link 'pending-move.xml'
+        try {
+            [IO.File]::WriteAllText($realStore,'keep')
+            $cmd=Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::System)) 'cmd.exe'
+            $junction=Start-Process -FilePath $cmd -ArgumentList ('/d /c mklink /J "'+$link+'" "'+$target+'"') -WindowStyle Hidden -Wait -PassThru
+            Assert-AegisV4 ($junction.ExitCode -eq 0) 'Could not create the isolated junction fixture.'
+            $inspect=Invoke-AegisController -Action Inspect -Options $f.Options -Rules $f.Rules -Backend $script:AegisV4Backend -InventoryProvider $script:AegisV4InventoryProvider -SharedMovePath $store
+            Assert-AegisV4 ($inspect.Status -eq 'BlockedPending' -and $inspect.Detail.Contains($store) -and $inspect.Detail.Contains('reparse')) 'Inspect did not report the unsafe pending path.'
+            function Assert-AegisConsoleInput { }
+            function Read-Host { return 'RESET' }
+            $rejected=$false
+            try { [void](Reset-AegisPendingMove $store) } catch { $rejected=$_.Exception.Message -match 'reparse' }
+            Assert-AegisV4 ($rejected -and [IO.File]::ReadAllText($realStore) -ceq 'keep') 'Reset followed the junction.'
+        } finally {
+            if ([IO.Directory]::Exists($link)) { [IO.Directory]::Delete($link) }
+            [IO.File]::Delete($realStore)
+            [IO.Directory]::Delete($target)
+            [IO.Directory]::Delete($root)
+        }
+    }
+}

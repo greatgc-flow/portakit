@@ -14,7 +14,7 @@ param(
     [string]$ProfilePath='',[string[]]$RuleIds=@(),
     [ValidateRange(0,3)][int]$Tier=0,[string]$GroupId='',
     [switch]$KeepSize,[switch]$ReleaseAbsent,[switch]$Preview,
-    [switch]$PassThru,[switch]$ExitWithCode,[switch]$OverwriteProfile
+    [switch]$PassThru,[switch]$ExitWithCode,[switch]$OverwriteProfile,[switch]$ResetPendingMove
 )
 
 function Get-AegisVersion { return '4.1.0-ps2' }

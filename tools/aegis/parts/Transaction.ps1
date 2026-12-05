@@ -91,11 +91,21 @@ function Write-AegisSharedMove {
     foreach ($name in @('Left','Top','Width','Height')) { $target.SetAttribute($name,[string]$Entry.Target[$name]) }
 
     $temporary=[IO.Path]::Combine($parent,($Entry.SharedId+'.tmp'))
+    $created=$false
     try {
-        [IO.File]::WriteAllText($temporary,$document.OuterXml)
-        # Publish before dispatch. An interrupted write cannot publish partial XML.
+        $stream=New-Object IO.FileStream ($temporary,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None,4096,[IO.FileOptions]::WriteThrough)
+        $created=$true
+        try {
+            $bytes=[Text.Encoding]::UTF8.GetBytes($document.OuterXml)
+            $stream.Write($bytes,0,$bytes.Length)
+            # .NET 3.5 uses WriteThrough with Flush. Newer CLR versions can also flush disk buffers.
+            if ([Environment]::Version.Major -ge 4) { $stream.Flush($true) }
+            else { $stream.Flush() }
+        } finally { $stream.Dispose() }
+        Assert-AegisPlainPath $Path
+        # Publish the complete record before dispatch.
         [IO.File]::Move($temporary,$Path)
-    } finally { [IO.File]::Delete($temporary) }
+    } finally { if ($created) { [IO.File]::Delete($temporary) } }
 }
 
 function Read-AegisSharedMove {
@@ -109,7 +119,12 @@ function Read-AegisSharedMove {
     $children=Get-AegisXmlChildren $root @('Identity','Target')
     $entry.Window=Read-AegisXmlAttributes $children.Identity @('Id','ProcessId','ThreadId','ProcessStart','ClassName')
     $entry.Target=Read-AegisXmlAttributes $children.Target @('Left','Top','Width','Height') @('Left','Top','Width','Height')
+    [long]$handle=0;[uint32]$processId=0;[uint32]$threadId=0
     if ($entry.Id -cnotmatch '\A[0-9a-f]{32}\z' -or [string]::IsNullOrEmpty($entry.TopologySignature) -or
+        -not [long]::TryParse($entry.Window.Id,[ref]$handle) -or $handle -eq 0 -or
+        -not [uint32]::TryParse($entry.Window.ProcessId,[ref]$processId) -or $processId -eq 0 -or
+        -not [uint32]::TryParse($entry.Window.ThreadId,[ref]$threadId) -or $threadId -eq 0 -or
+        [string]::IsNullOrEmpty($entry.Window.ProcessStart) -or [string]::IsNullOrEmpty($entry.Window.ClassName) -or
         $entry.Tolerance -lt 0 -or $entry.Tolerance -gt 8 -or -not (Test-AegisRectMatch $entry.Target $entry.Target 0)) {
         throw 'Invalid Aegis session move record.'
     }
@@ -275,7 +290,7 @@ function Invoke-AegisController {
     $isPreview=($Action -eq 'Inspect' -or [bool]$Preview)
     $report=New-AegisReport $Action $isPreview
     $items=New-Object System.Collections.ArrayList; $warnings=New-Object System.Collections.ArrayList
-    $run=$null; $journal=$null; $publishJournal=$false; $sharedPending=$false
+    $run=$null; $journal=$null; $publishJournal=$false; $sharedPending=$false; $moveRecordError=''
     try {
         if (@('Inspect','Arrange','Return','Reflow','Undo') -notcontains $Action) { throw 'Invalid controller action.' }
         if ($Tier -lt 0 -or $Tier -gt 3 -or (-not [string]::IsNullOrEmpty($GroupId) -and $Tier -eq 0)) { throw 'GroupId requires Tier 1, 2, or 3.' }
@@ -294,7 +309,14 @@ function Invoke-AegisController {
         if (-not [string]::IsNullOrEmpty($GroupId) -and -not $configuredGroups.ContainsKey(([string]$Tier+'/'+$GroupId))) { throw 'Unknown tier/group selector.' }
         $run=@{Timer=$timer;Options=$options;Observations=0;Mutations=0;TopologySignature='';SharedMovePath=$SharedMovePath}
         if (-not [string]::IsNullOrEmpty($SharedMovePath)) {
-            $shared=Read-AegisSharedMove $SharedMovePath
+            try { $shared=Read-AegisSharedMove $SharedMovePath }
+            catch {
+                $sharedPending=$true
+                $moveRecordError='Cannot verify pending move record '+$SharedMovePath+'. Geometry changes are blocked. Check the affected windows and use X (Reset pending move) or -ResetPendingMove. '+$_.Exception.Message
+                if ($Action -ne 'Inspect') { return $report }
+            }
+        }
+        if (-not [string]::IsNullOrEmpty($SharedMovePath) -and $moveRecordError -eq '') {
             $sharedPending=($null -ne $shared)
             # Preserve the originating host's journal object when it still exists.
             # If another host reconciled it, retire the local pending entry.
@@ -311,20 +333,28 @@ function Invoke-AegisController {
                     $resolved=Resolve-AegisPendingMoves $Backend $run @($shared)
                     foreach ($item in $resolved.Outcomes) { [void]$items.Add($item) }
                     if ($resolved.Remaining.Count -eq 0) {
-                        [IO.File]::Delete($SharedMovePath)
+                        try {
+                            Assert-AegisPlainPath $SharedMovePath
+                            [IO.File]::Delete($SharedMovePath)
+                        } catch {
+                            $moveRecordError='Cannot clear pending move record '+$SharedMovePath+'. Geometry changes are blocked. Use X (Reset pending move) or -ResetPendingMove after checking the affected windows. '+$_.Exception.Message
+                            return $report
+                        }
                         $sharedPending=$false
                         $global:AegisPendingMoves=@($global:AegisPendingMoves | Where-Object { $_.SharedId -cne $shared.SharedId })
                     }
                 }
             }
-            if ($sharedPending) { $report.Status='BlockedPending';$report.Detail='A session move is unconfirmed. Use Inspect to reconcile it before any new move.';return $report }
+            if ($sharedPending) { $report.Status='BlockedPending';$report.Detail='A session move is unconfirmed. Use Inspect after the window reaches its target or closes. To discard the record after checking the window, use X (Reset pending move) or -ResetPendingMove.';return $report }
         }
         if ($Action -eq 'Return' -and $null -eq $layoutProfile) { $report.Status='NoProfile';$report.Detail='Arrange must establish a profile first.';return $report }
         if ($Action -eq 'Reflow' -and $null -eq $layoutProfile) { $report.Status='NoProfile';$report.Detail='Arrange must establish a profile first.';return $report }
-        $resolution=Resolve-AegisPendingMoves $Backend $run $global:AegisPendingMoves
-        $global:AegisPendingMoves=$resolution.Remaining
-        foreach ($item in $resolution.Outcomes) { [void]$items.Add($item) }
-        if (@($global:AegisPendingMoves).Count -gt 0) { $report.Status='BlockedPending';$report.Detail='An accepted asynchronous request is not yet confirmed. No new geometry request was sent.';return $report }
+        if ($moveRecordError -eq '') {
+            $resolution=Resolve-AegisPendingMoves $Backend $run $global:AegisPendingMoves
+            $global:AegisPendingMoves=$resolution.Remaining
+            foreach ($item in $resolution.Outcomes) { [void]$items.Add($item) }
+            if (@($global:AegisPendingMoves).Count -gt 0) { $report.Status='BlockedPending';$report.Detail='An accepted asynchronous request is not yet confirmed. No new geometry request was sent.';return $report }
+        }
         if ($Action -eq 'Undo') {
             $undo=Get-AegisUndoSelection $global:AegisUndoState
             if ($undo.Status -ne 'Ready') { $report.Status=$undo.Status;if ($undo.Status -eq 'NoSnapshot') {$report.ExitCode=0};return $report }
@@ -555,6 +585,10 @@ function Invoke-AegisController {
         return $report
     } finally {
         if ($publishJournal -and $null -ne $journal) { $global:AegisUndoState=$journal }
+        if ($moveRecordError -ne '') {
+            if ($report.Detail -ne '') { [void]$warnings.Add($report.Detail) }
+            $report.Status='BlockedPending';$report.Detail=$moveRecordError
+        }
         $report.Items=$items.ToArray();$report.Warnings=$warnings.ToArray();$report.DurationMs=[int]$timer.ElapsedMilliseconds
         $report.PendingCount=0;if ($null -ne $global:AegisPendingMoves) { $report.PendingCount=@($global:AegisPendingMoves).Count }
         if ($sharedPending -and $report.PendingCount -eq 0) { $report.PendingCount=1 }

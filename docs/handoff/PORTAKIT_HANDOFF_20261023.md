@@ -2,6 +2,11 @@
 
 > **Purpose:** public-safe incremental handoff, not a transcript or private-memory export. **Source of truth:** latest live `main` and Git tree, validated `catalog.json` and `toolsets.json`, tests and CI. **Baseline BEFORE this handoff:** `8e1d1250edef433a96392815bbe9b6c689218c75`; later commits supersede it. Repository visibility: **PUBLIC**. Do NOT upload internal employer data, server IP/credentials, chat transcripts, personal memories or third-party vendor binaries.
 
+## Current open items (2026-12-03)
+
+- PR #141 (`feat/aegis-window-layout-20261118`, optional PS2-targeted window arranger): checks green, not reviewed; real PS2/CLR2 integration is `NOT_RUN` (`docs/AEGIS.md` on the branch). Needs review and an owner decision.
+- Issues #25, #27, #36: final-user acceptance items (see each issue's 2026-11-01 ownership note). The checkpoint row below ("0 open") is historical.
+
 ## Start here — authority and reading order
 
 1. [Latest new-chat prompt](START_NEW_CHAT_PORTAKIT_20261023.md).
@@ -77,3 +82,12 @@ python -I portakit.py --archive "D:\Approved\7z2604-x64.exe" install 7zip
 Before change: confirm latest GitHub main HEAD/visibility, issues, PRs, workflows, green/broken Actions and required paths. Work on a branch, commit modular implementation/tests/docs, use live Windows CI and real versioned installer/ZIP SHA acceptance. Never merge failed required checks. After successful merge verify resulting main and post-merge CI; update `docs/BACKLOG.md`, `docs/RELEASE_CHECKLIST.md`, `docs/HANDOFF.md` if scope shifts. All verification claims must distinguish fact vs assumption vs not-tested and include actual GitHub action links. Keep no proprietary binaries or private context in PUBLIC git history.
 
 **Source coverage note:** This is a semantic handoff indexed to existing files, **not** an exact reproduction of the private chat or all generated/transient data. Those are not safely or necessarily available as exportable bytes. Prior October 22 source-map records 48 blobs; 10/23 Git tree returned 51 tracked blobs at baseline and later checkpoint files will add to that number. Verify/rebuild a current map when appropriate.
+
+## Agent context (moved from assistant memory, 2026-12-03)
+
+- Current state at last recorded update (2026-11-08): v0.3.0 released; PRs #130–#137 merged, with CI green for recorded gates. Verify live main, PRs, Issues and Actions before relying on these dated facts. Start with [2026-11-08 handoff](START_NEW_CHAT_PORTAKIT_20261108.md); current-handoff selection is enforced by tests.
+- Two preserved unmerged remote branches need an owner decision: `feat/offline-readiness-check-20261030` and `feat/personal-gui-overview-20261030`.
+- Human GUI, licensed Office semantic comparison, vendor runtime and site acceptance remain end-user owned. Legal/dept approval is the end-user’s responsibility; PortaKit’s scope is correct hash-verified tool CRUD. TCPView 4.19 and PsPing 2.13 remain metadata-only pending redistribution/intake and official hash review.
+- Peer review constraints: cc/cx sandboxes may be unable to run commands; orchestrator runs tests. Fable can design/edit, but verification should use cc.standard, cx or ag. ag may abort on a first non-allowlisted command; cx quota records may lag. Upgrade PeerHub only when no ask is running.
+- For mutation checks, back up and restore files; `git checkout -- <file>` can erase uncommitted peer edits. On Windows, Python `open(..., 'w')` writes CRLF; use `newline=''` or a suitable editing tool to preserve repo line endings.
+- Peer quota was reported near exhaustion in November; reassess based on current availability. PeerHub 0.23.3’s Fable profile denied Bash under the cc.fable allowlist; no `astra` peer model was available at that audit.

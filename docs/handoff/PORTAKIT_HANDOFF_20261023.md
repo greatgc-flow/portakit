@@ -4,10 +4,12 @@
 
 ## Current open items (2026-12-05)
 
-**Now:** cleanup phase 1b (audit items 17, 18, 20, 22, 24 plus the 1a review Lows/Nits) on `refactor/single-source-1b`; cx implementing, then one independent non-cx review, CI, owner merge.
+**Now:** cleanup phase 2 (sources, audit items 7–14) plus the deferred #144 review Lows (L-1, L-4..L-7). Not started; branch from main `fdfaf06`.
 
 - PR #141 (Aegis) merged as `c1a1d52` after two review rounds (6 findings fixed, pending-move record per user with explicit reset). Real PS2/CLR2 and real desktop moves remain `NOT_RUN`.
-- PR #143 (cleanup phase 1a, items 15, 16, 19, 21, 23 plus the junction-above-LOCALAPPDATA fix) merged with a merge commit as `964ed1d`; the catalog Aegis pin `beb4109` is on main. Independent review: 0 High; both Medium fixed in `2c41a45`; Lows L-1..L-8 and Nits carried into 1b (report outside the repo). Main CI green. PR #142 closed as superseded.
+- PR #143 (phase 1a, items 15, 16, 19, 21, 23 + junction fix) merged as `964ed1d`; PR #142 closed as superseded.
+- PR #144 (phase 1b, items 17, 18, 20, 22, 24 + #143 review Lows) merged with a merge commit as `fdfaf06`; catalog Aegis pin `81397b5` is on main. Review: 2 High fixed (live-smoke hashtable key case, `my_toolkit` 7zr check), delta re-review approved; live `pinned-archives` smoke green. Deferred Lows: L-1 live-smoke test checks text presence; L-4 new `sys.path.insert(0)` calls; L-5 Layout/Native parts depend on Policy.ps1 load order; L-6 pin URL at a branch commit (safe only with merge commits); L-7 `sync_policy_docs` re-encodes some Policy.ps1 knowledge.
+- Core `portakit.py` must stay self-contained (no sibling-module imports); its SFX trust gate owns `7zr.exe`, tied to `tool_executables.py` by a drift test.
 - Cleanup plan: [CLEANUP_AUDIT_20261205.md](CLEANUP_AUDIT_20261205.md) (24 items). Order: 1a (15, 16, 19, 21, 23) → 1b (17, 18, 20, 22, 24) → 2 sources (7–14) → 3 docs (1–6, 33 → 17 top-level docs). One PR per phase; merge before the next.
 - Aegis ZIP rule: any change that rebuilds the ZIP needs a follow-up pin commit after push, and the PR must merge with a merge commit so the pinned commit stays on main.
 - Issues #25, #27, #36: final-user acceptance items (see each issue's 2026-11-01 ownership note). The checkpoint row below ("0 open") is historical.

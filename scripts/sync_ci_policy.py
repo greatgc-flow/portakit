@@ -68,10 +68,16 @@ def render(name, source, values):
                                 lambda m: m[1] + str(value), source)
         return count
 
+    def required(key, old, value, expected):
+        # A deleted hardening line must fail, not render as up to date.
+        if setting(key, old, value) != expected:
+            raise ValueError(f"Expected {expected} {key} setting(s) in workflow: {name}")
+
     source = re.sub(r"uses: actions/(?P<action>[\w-]+)@[^\n]+", action, source)
-    setting("contents", r".+", values["contentsPermission"])
-    setting("cancel-in-progress", r".+", json.dumps(values["cancelSuperseded"]))
-    setting("persist-credentials", r".+", json.dumps(values["persistCheckoutCredentials"]))
+    required("contents", r".+", values["contentsPermission"], 1)
+    required("cancel-in-progress", r".+", json.dumps(values["cancelSuperseded"]), 1)
+    required("persist-credentials", r".+", json.dumps(values["persistCheckoutCredentials"]),
+             source.count("uses: actions/checkout@"))
     if name == "windows-tests":
         matrix = ", ".join(repr(version) for version in windows_python_versions(values))
         if setting("python-version", r"\[.*\]", f"[{matrix}]") != 1:
@@ -87,7 +93,10 @@ def render(name, source, values):
         if count != 1:
             raise ValueError("Missing job timeout: " + job)
     if name == "live-windows-smoke":
-        setting("retention-days", r".+", values["liveArtifactRetentionDays"])
+        uploads = source.count("uses: actions/upload-artifact@")
+        if not uploads:
+            raise ValueError("Missing live evidence upload steps")
+        required("retention-days", r".+", values["liveArtifactRetentionDays"], uploads)
         paths = "".join(f"      - {path}\n" for path in live_dependencies(source))
         source, count = re.subn(r"(?m)(^    paths:\n)(?:^      - [^\n]+\n)+",
                                 lambda m: m[1] + paths, source)

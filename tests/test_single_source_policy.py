@@ -103,6 +103,22 @@ class LegacyManagedLayoutTests(fixtures.Workspace):
             json.dumps({"demo": {"version": "1", "dest": "demo"}}), encoding="utf-8")
         self.assertEqual(core.read_state(self.root), {"demo": {"version": "1", "dest": "demo"}})
 
+    def test_safety_cap_values_are_frozen(self):
+        # A deliberate literal fixture: docs and errors derive from these caps,
+        # so relaxing one must take an explicit, reviewable edit here.
+        mib = 1024 * 1024
+        self.assertEqual(
+            (core.MAX_DOWNLOAD_BYTES, core.DOWNLOAD_TIMEOUT_SECONDS,
+             core.MAX_RECOMMENDED_PLUGINS, core.MAX_RECOMMENDED_BUNDLED_PLUGINS,
+             core.MAX_ZIP_MEMBERS, core.MAX_ZIP_EXPANDED_BYTES,
+             core.MAX_SFX_LISTING_CHARS, core.MAX_SFX_MEMBERS, core.MAX_SFX_EXPANDED_BYTES,
+             core.SFX_LIST_TIMEOUT_SECONDS, core.SFX_EXTRACT_TIMEOUT_SECONDS),
+            (100 * mib, 60, 8, 20, 4096, 512 * mib, mib, 512, 64 * mib, 30, 60))
+        self.assertEqual(
+            (bounded.MAX_CAPTURE, bounded.MAX_CAPTURE_OVERRIDE, bounded.CLEANUP_TIMEOUT_SECONDS,
+             bounded.DEFAULT_TIMEOUT, bounded.MAX_TIMEOUT),
+            (256 * 1024, mib, 2, 600, 3600))
+
     def test_download_limit_edges_and_error_use_the_same_value(self):
         with mock.patch.object(core, "MAX_DOWNLOAD_BYTES", 3):
             core.check_download_size(2)

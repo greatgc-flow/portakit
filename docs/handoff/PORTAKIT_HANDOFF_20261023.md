@@ -2,9 +2,15 @@
 
 > **Purpose:** public-safe incremental handoff, not a transcript or private-memory export. **Source of truth:** latest live `main` and Git tree, validated `catalog.json` and `toolsets.json`, tests and CI. **Baseline BEFORE this handoff:** `8e1d1250edef433a96392815bbe9b6c689218c75`; later commits supersede it. Repository visibility: **PUBLIC**. Do NOT upload internal employer data, server IP/credentials, chat transcripts, personal memories or third-party vendor binaries.
 
-## Current open items (2026-12-03)
+## Current open items (2026-12-05)
 
-- PR #141 (`feat/aegis-window-layout-20261118`, optional PS2-targeted window arranger): checks green, not reviewed; real PS2/CLR2 integration is `NOT_RUN` (`docs/AEGIS.md` on the branch). Needs review and an owner decision.
+**Now:** review and land PR #143 (cleanup phase 1a), then start phase 1b.
+
+- PR #141 (Aegis) merged as `c1a1d52` after two review rounds (6 findings fixed, pending-move record per user with explicit reset). Real PS2/CLR2 and real desktop moves remain `NOT_RUN`.
+- PR #142: repins the Aegis ZIP to `c1a1d52` on main (squash orphaned the old pin). CI green, awaiting owner merge.
+- PR #143 (draft, `refactor/single-source-constants`): cleanup phase 1a, audit items 15, 16, 19, 21, 23 plus the junction-above-LOCALAPPDATA fix. Local: Python 857 passed; Aegis mocks green on PS 5.1/7. Needs one independent review and CI. **Merge with a merge commit, not squash**: the catalog pins the rebuilt ZIP at `beb4109`. It conflicts with #142 on the pin line; keep #143's pin.
+- Cleanup plan: [CLEANUP_AUDIT_20261205.md](CLEANUP_AUDIT_20261205.md) (24 items). Order: 1a (15, 16, 19, 21, 23) → 1b (17, 18, 20, 22, 24) → 2 sources (7–14) → 3 docs (1–6, 33 → 17 top-level docs). One PR per phase; merge before the next.
+- Aegis ZIP rule: any change that rebuilds the ZIP needs a follow-up pin commit after push, and the PR must merge with a merge commit so the pinned commit stays on main.
 - Issues #25, #27, #36: final-user acceptance items (see each issue's 2026-11-01 ownership note). The checkpoint row below ("0 open") is historical.
 
 ## Start here — authority and reading order

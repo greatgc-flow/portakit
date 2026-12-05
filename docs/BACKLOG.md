@@ -3,6 +3,10 @@
 > **Status authority:** [live GitHub Issues](https://github.com/greatgc-flow/portakit/issues) / [PRs](https://github.com/greatgc-flow/portakit/pulls) / [main + CI](handoff/START_NEW_CHAT_PORTAKIT_20261108.md). Checked items below are **historical completed work at their own commit**, not present-day CI or enterprise acceptance. Do not maintain a competing current SHA/test count here.
 
 
+## 2026-12-05 — cleanup phase 2a follow-up (#146)
+
+- [ ] Handle-based temp-output cleanup: `portakit.cleanup_own_output` checks file identity and then unlinks by path, so a file swapped in between the two is removed (documented known limit; main before #146 unlinked without any check). Close it by opening with DELETE access, comparing the file ID on that handle and deleting through the same handle (`SetFileInformationByHandle` disposition). Owner chose to defer this on 2026-12-05.
+
 ## 2026-11-02 — research source completion #108–#113 and session closeout
 
 - [x] [Full public-safe source closeout](handoff/PORTAKIT_20261102_CLOSEOUT.md) captures original PR-head and independent merged-main CI for PRs #108–#113, selected file contracts, remaining five issues, human/enterprise gates, and safe continuation. Source project checkpoint **before this docs-only update**: PR #113 merged main `3073fc9ce756793db10f0e786bc64f234fac6f2b`, both Python 3.11/3.14 full source suites 798/798 PASS on merged-main [CI #41435709404](https://github.com/greatgc-flow/portakit/actions/runs/41435709404). Latest live remote supersedes that checkpoint.

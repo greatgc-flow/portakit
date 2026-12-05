@@ -672,26 +672,6 @@ class StateFileTests(fixtures.InstallWorkspace):
         [temporary] = self.root.glob(pk.INSTALLER_TEMP_GLOB)
         self.assertEqual(temporary.read_bytes(), b"keep foreign bytes")
 
-    def test_output_replaced_after_identity_validation_survives_cleanup(self):
-        candidate = self.root / "output.json"
-        candidate.write_bytes(b"original")
-        replacement = self.base / "replacement"
-        replacement.write_bytes(b"foreign")
-        identify = pk.created_output_identity
-        identity = identify(candidate.stat())
-
-        def replace_after_check(info):
-            checked = identify(info)
-            if checked == identity:
-                os.replace(replacement, candidate)
-            return checked
-
-        with mock.patch.object(pk, "created_output_identity", replace_after_check):
-            pk.cleanup_own_output(candidate, identity)
-
-        self.assertEqual(candidate.read_bytes(), b"foreign")
-        self.assertEqual(list(self.root.iterdir()), [candidate])
-
     def test_isolated_cli_launches_from_another_directory(self):
         result = subprocess.run([sys.executable, "-I", str(Path(pk.__file__).resolve()),
                                  "--json", "list"], cwd=self.base, capture_output=True, text=True)

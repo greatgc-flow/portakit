@@ -607,37 +607,20 @@ def created_output_identity(info):
 
 
 def cleanup_own_output(path, identity, *, strict=False):
-    """Remove a regular file only if it still has the captured identity."""
+    """Remove a regular file only if it still has the captured identity.
+
+    Known limit: the check and the unlink are separate path operations, so a file
+    swapped in between them is removed. Closing this needs a handle-based delete
+    (docs/BACKLOG.md).
+    """
     if identity is None:
         return
     candidate = Path(path)
     try:
         check_links(candidate)
         current = candidate.stat()
-        if not stat.S_ISREG(current.st_mode) or created_output_identity(current) != identity:
-            return
-        # Move the directory entry first, then verify what the rename actually moved.
-        parked = candidate.with_name(f"{INSTALLER_TEMP_PREFIX}cleanup-{uuid.uuid4().hex}")
-        os.rename(candidate, parked)
-        deleted = False
-        try:
-            check_links(parked)
-            current = parked.lstat()
-            if stat.S_ISREG(current.st_mode) and created_output_identity(current) == identity:
-                parked.unlink()
-                deleted = True
-        finally:
-            if not deleted:
-                try:
-                    if os.name == "nt":
-                        os.rename(parked, candidate)
-                    else:
-                        # A POSIX rename could overwrite a new file at candidate.
-                        os.link(parked, candidate, follow_symlinks=False)
-                        parked.unlink()
-                except FileExistsError:
-                    # Keep the parked file if another writer claimed its old name.
-                    pass
+        if stat.S_ISREG(current.st_mode) and created_output_identity(current) == identity:
+            candidate.unlink()
     except (FileNotFoundError, PortakitError):
         pass
     except OSError:

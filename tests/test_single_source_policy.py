@@ -12,6 +12,7 @@ import support as fixtures
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import bounded_process as bounded
+import build_aegis_package as aegis
 import csv_operator_smoke as smoke
 import my_toolkit as kit
 import sync_ci_policy as ci
@@ -55,8 +56,8 @@ class PublishedPolicyTests(unittest.TestCase):
                            rf"['\"](?:{default_root}|[^'\"\r\n]*{re.escape(core.INSTALLER_BACKUP_SUFFIX)})['\"]|"
                            rf"(?m:\b(?:join-path|combine)\b[^\r\n]*\s{default_root}\b)")
                 observed = set(re.findall(pattern, source))
-                if path.name == "live-windows-smoke.yml":
-                    # CI's generated repo dependency path refers to the catalog itself.
+                if path.name in ("aegis-tests.yml", "live-windows-smoke.yml"):
+                    # These CI path filters refer to the repository catalog itself.
                     source = source.replace(f"      - {core.CATALOG_NAME}\n", "")
                     observed = set(re.findall(pattern, source))
             with self.subTest(path=path.name):
@@ -69,7 +70,8 @@ class PublishedPolicyTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_aegis_generated_runtime_and_verification_values_are_current(self):
-        for path, expected in docs.aegis.generated_bytes():
+        generated = aegis.generated_files(aegis.BASE, aegis.release_version())
+        for path, expected in generated.items():
             with self.subTest(path=path.name):
                 self.assertEqual(path.read_bytes(), expected)
 
@@ -206,7 +208,7 @@ class LegacyManagedLayoutTests(fixtures.Workspace):
             (office.MANIFEST, office.RESULTS, office.SIDECAR_SUFFIX, office.STATUSES),
             ("manifest.json", "results.csv", ".sha256.txt", {0: "PASS", 1: "FAIL", 2: "NOT_VERIFIED"}))
         self.assertEqual(office.COMPARISON_SECONDS, (10, 120, 600))
-        self.assertEqual(docs.aegis.VERIFICATION_ITERATIONS, (1, 3, 10))
+        self.assertEqual(aegis.VERIFICATION_ITERATIONS, (1, 3, 10))
         mib = 1024 * 1024
         self.assertEqual(
             (core.MAX_DOWNLOAD_BYTES, core.DOWNLOAD_TIMEOUT_SECONDS,

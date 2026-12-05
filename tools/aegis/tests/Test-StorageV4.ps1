@@ -72,7 +72,7 @@ try {
         Assert-StorageV4 ($before -ceq [Convert]::ToBase64String([IO.File]::ReadAllBytes($xml))) 'Previous file was changed by rejected save.'
     }
     Invoke-StorageV4Case 'S09' 'Valid replacement is readable and cleans temporary files' {
-        $updated=Copy-AegisData $layout;$updated.Revision=2;Save-AegisProfile $updated $xml
+        $updated=Copy-AegisData $layout;$updated.Revision=2;Save-AegisProfile $updated $xml -OverwriteProfile
         Assert-StorageV4 ((Import-AegisProfile $xml).Revision -eq 2) 'New revision not written.'
         Assert-StorageV4 ([IO.Directory]::GetFiles($testTemp,'*.tmp').Length -eq 0) 'Temporary file leaked.'
     }
@@ -103,8 +103,10 @@ try {
     }
     Invoke-StorageV4Case 'S15' 'LoadProfile succeeds with initially absent pending state' {
         $global:AegisLayoutProfile=$null;$global:AegisPendingMoves=$null
-        $result=& $ScriptPath -Action LoadProfile -ProfilePath $xml -PassThru
-        Assert-StorageV4 ($result.ExitCode -eq 0 -and $global:AegisLayoutProfile.Revision -eq 2) 'Fresh-runspace LoadProfile failed.'
+        $fresh=Join-Path $testTemp 'fresh-load.xml'
+        Save-AegisProfile $layout $fresh
+        $result=& $ScriptPath -Action LoadProfile -ProfilePath $fresh -PassThru
+        Assert-StorageV4 ($result.ExitCode -eq 0 -and $global:AegisLayoutProfile.Revision -eq $layout.Revision) 'Fresh-runspace LoadProfile failed.'
     }
     Invoke-StorageV4Case 'S16' 'Preview cannot silently write a profile' {
         $target=Join-Path $testTemp 'must-not-write.xml'
@@ -115,6 +117,35 @@ try {
         $empty=New-AegisProfile @() (New-AegisOptions) 'TestEmpty'
         $emptyPath=Join-Path $testTemp 'empty.xml';Save-AegisProfile $empty $emptyPath;$loaded=Import-AegisProfile $emptyPath
         Assert-StorageV4 ($loaded.Rules.Count -eq 0 -and $loaded.Slots.Count -eq 0 -and $loaded.Zones.Count -eq 0) 'Empty profile array shape changed.'
+    }
+    Invoke-StorageV4Case 'S18' 'Public SaveProfile rejects protected, non-XML and linked destinations' {
+        $root=Join-Path $testTemp 'installer';$package=Join-Path $root 'aegis'
+        $backup=Join-Path $root 'aegis.old';$outside=Join-Path $root 'aegis-data'
+        foreach ($directory in @($package,$backup,$outside)) { [void][IO.Directory]::CreateDirectory($directory) }
+        $engine=Join-Path $package 'Aegis.ps1';[IO.File]::Copy($ScriptPath,$engine)
+        $template=Join-Path $package 'Aegis.Processes.csv'
+        [IO.File]::WriteAllText($template,'packaged bytes')
+        $link=Join-Path $root 'linked'
+        if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+            $cmd=Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::System)) 'cmd.exe'
+            $junction=Start-Process -FilePath $cmd -ArgumentList ('/d /c mklink /J "'+$link+'" "'+$outside+'"') -WindowStyle Hidden -Wait -PassThru
+            $linkExit=$junction.ExitCode
+        } else { & /bin/ln -s $outside $link; $linkExit=$LASTEXITCODE }
+        Assert-StorageV4 ($linkExit -eq 0) 'Could not create the isolated link fixture.'
+        try {
+            $global:AegisLayoutProfile=$layout;$global:AegisPendingMoves=@()
+            $targets=@($template,(Join-Path $package 'home.xml'),(Join-Path $backup 'home.xml'),
+                (Join-Path $outside 'home.txt'),(Join-Path $link 'home.xml'))
+            foreach ($target in $targets) {
+                $result=& $engine -Action SaveProfile -ProfilePath $target -OverwriteProfile -PassThru
+                Assert-StorageV4 ($result.ExitCode -eq 2 -and $result.Detail -match 'installer paths|\.xml extension|reparse') ('Unsafe SaveProfile: '+$target)
+            }
+            Assert-StorageV4 ([IO.File]::ReadAllText($template) -ceq 'packaged bytes') 'The CSV template was replaced.'
+            Assert-StorageV4 ([IO.Directory]::GetFiles($outside).Length -eq 0) 'An invalid destination was written.'
+            $allowed=Join-Path $outside 'home.XML'
+            $result=& $engine -Action SaveProfile -ProfilePath $allowed -PassThru
+            Assert-StorageV4 ($result.ExitCode -eq 0 -and (Import-AegisProfile $allowed).Revision -eq $layout.Revision) 'User XML was not saved.'
+        } finally { [IO.Directory]::Delete($link) }
     }
     $failures=@($testResults | Where-Object {$_.Status -ne 'PASS'}).Count
     $sha=[Security.Cryptography.SHA256]::Create()

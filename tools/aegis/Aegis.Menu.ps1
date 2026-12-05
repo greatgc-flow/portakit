@@ -7,7 +7,8 @@ Library loads functions only for development checks; it does not run the menu.
 #>
 param([string]$DataDirectory='', [switch]$Library)
 
-function Get-AegisMenuLocalPath {
+# BEGIN shared user path checks
+function Get-AegisLocalPath {
     param([string]$Path)
     if ([string]::IsNullOrEmpty($Path) -or $Path.Length -gt 1024 -or $Path -match '[\x00-\x1f"*?]' -or $Path.StartsWith('\\') -or $Path.StartsWith('//')) { throw 'Use a literal local filesystem path.' }
     if ($Path -match ':' -and $Path -notmatch '\A[A-Za-z]:[\\/][^:]*\z') { throw 'Use a local absolute drive path, not a provider or stream path.' }
@@ -16,12 +17,19 @@ function Get-AegisMenuLocalPath {
         if ($location.Provider.Name -ne 'FileSystem') { throw 'Relative paths require a filesystem working directory.' }
         $Path=[IO.Path]::Combine($location.ProviderPath,$Path)
     }
-    return [IO.Path]::GetFullPath($Path)
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and $Path -match '(?:^|[\/])(?!(?:\.|\.\.)(?:[\/]|$))[^\/]*[. ](?:[\/]|$)') {
+        throw 'Windows path components cannot end in a dot or space.'
+    }
+    $full=[IO.Path]::GetFullPath($Path)
+    if ($full.Length -gt [IO.Path]::GetPathRoot($full).Length) {
+        return $full.TrimEnd([char[]]@([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar))
+    }
+    return $full
 }
 
-function Assert-AegisMenuPlainPath {
+function Assert-AegisPlainPath {
     param([string]$Path)
-    $cursor=Get-AegisMenuLocalPath $Path
+    $cursor=Get-AegisLocalPath $Path
     while (-not [string]::IsNullOrEmpty($cursor)) {
         try {
             $attributes=[IO.File]::GetAttributes($cursor)
@@ -33,15 +41,31 @@ function Assert-AegisMenuPlainPath {
     }
 }
 
+function Assert-AegisUserPath {
+    param([string]$PackageDirectory,[string]$Path)
+    $separators=[char[]]@([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar)
+    $package=(Get-AegisLocalPath $PackageDirectory).TrimEnd($separators)
+    $root=[IO.Path]::GetDirectoryName($package).TrimEnd($separators)+[IO.Path]::DirectorySeparatorChar
+    if ($Path.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)) {
+        $sibling=$Path.Substring($root.Length).Split($separators)[0]
+        if ([string]::Equals($sibling,[IO.Path]::GetFileName($package),[StringComparison]::OrdinalIgnoreCase) -or
+            $sibling.EndsWith('.old',[StringComparison]::OrdinalIgnoreCase) -or
+            $sibling.StartsWith('.portakit',[StringComparison]::OrdinalIgnoreCase)) {
+            throw 'User data must be outside the Aegis package and PortaKit installer paths.'
+        }
+    }
+    Assert-AegisPlainPath $PackageDirectory
+    Assert-AegisPlainPath $Path
+}
+
+# END shared user path checks
+
 function Get-AegisMenuDataDirectory {
     param([string]$PackageDirectory,[string]$Requested='')
-    $package=Get-AegisMenuLocalPath $PackageDirectory
+    $package=Get-AegisLocalPath $PackageDirectory
     if ([string]::IsNullOrEmpty($Requested)) { $Requested=[IO.Path]::Combine([IO.Path]::GetDirectoryName($package),'aegis-data') }
-    $data=Get-AegisMenuLocalPath $Requested
-    $prefix=$package.TrimEnd([char[]]@([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar))+[IO.Path]::DirectorySeparatorChar
-    if ([string]::Equals($data,$package,[StringComparison]::OrdinalIgnoreCase) -or $data.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) { throw 'DataDirectory must be outside the Aegis program folder so update/remove cannot delete user data.' }
-    Assert-AegisMenuPlainPath $package
-    Assert-AegisMenuPlainPath $data
+    $data=Get-AegisLocalPath $Requested
+    Assert-AegisUserPath $package $data
     if ([IO.File]::Exists($data)) { throw 'DataDirectory is a file.' }
     return $data
 }
@@ -52,29 +76,30 @@ function Initialize-AegisMenuData {
     $template=[IO.Path]::Combine($PackageDirectory,'Aegis.Processes.csv')
     $config=[IO.Path]::Combine($data,'Aegis.Processes.csv')
     $profiles=[IO.Path]::Combine($data,'profiles')
-    foreach ($path in @($template,$config,$profiles)) { Assert-AegisMenuPlainPath $path }
+    foreach ($path in @($template,$config,$profiles)) { Assert-AegisPlainPath $path }
     if (-not [IO.File]::Exists($template) -or (New-Object IO.FileInfo $template).Length -gt 262144) { throw 'The packaged CSV template is missing or too large.' }
     if ([IO.Directory]::Exists($config) -or [IO.File]::Exists($profiles)) { throw 'User data file/directory types do not match the expected layout.' }
     try {
         [void][IO.Directory]::CreateDirectory($data)
         [void][IO.Directory]::CreateDirectory($profiles)
-        Assert-AegisMenuPlainPath $data
-        Assert-AegisMenuPlainPath $profiles
+        Assert-AegisPlainPath $data
+        Assert-AegisPlainPath $profiles
         if (-not [IO.File]::Exists($config)) {
             $temporary=[IO.Path]::Combine($data,('.aegis-config-'+[Guid]::NewGuid().ToString('N')+'.tmp'))
             try {
                 [IO.File]::Copy($template,$temporary,$false)
-                Assert-AegisMenuPlainPath $config
+                Assert-AegisPlainPath $config
                 # Move does not replace a concurrently created destination.
                 try { [IO.File]::Move($temporary,$config) }
                 catch [IO.IOException] { if (-not [IO.File]::Exists($config)) { throw } }
             } finally { if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
         }
-        Assert-AegisMenuPlainPath $config
+        Assert-AegisPlainPath $config
     } catch { throw ('Cannot prepare Aegis user data. Use -DataDirectory with an approved writable local folder. '+$_.Exception.Message) }
     return @{DataDirectory=$data;ConfigPath=$config;ProfileDirectory=$profiles}
 }
 
+# The resident menu lock is independent of the engine's geometry guard.
 function Enter-AegisMenuLock {
     param([string]$Name='Local\PortaKit_Aegis_Menu_v1')
     $handle=New-Object Threading.Mutex ($false,$Name)
@@ -100,9 +125,9 @@ function Test-AegisMenuPending {
 
 function New-AegisMenuSession {
     param([string]$PackageDirectory,[string]$Requested='', [scriptblock]$EngineInvoker=$null,[scriptblock]$EditorInvoker=$null)
-    $package=Get-AegisMenuLocalPath $PackageDirectory
+    $package=Get-AegisLocalPath $PackageDirectory
     $engine=[IO.Path]::Combine($package,'Aegis.ps1')
-    Assert-AegisMenuPlainPath $engine
+    Assert-AegisPlainPath $engine
     if (-not [IO.File]::Exists($engine)) { throw 'Aegis.ps1 is missing beside the menu.' }
     $data=Initialize-AegisMenuData $package $Requested
     if ($null -eq $EngineInvoker) { $EngineInvoker={param($Path,$Parameters) & $Path @Parameters} }
@@ -120,7 +145,7 @@ function Get-AegisMenuProfilePath {
     param([hashtable]$Session,[string]$Name='home')
     if ($Name -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\z' -or $Name -match '\A(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])\z') { throw 'Profile name must use 1-64 ASCII letters, digits, underscore or hyphen, and cannot be a Windows device name.' }
     $path=[IO.Path]::Combine($Session.ProfileDirectory,($Name+'.xml'))
-    Assert-AegisMenuPlainPath $path
+    Assert-AegisPlainPath $path
     if ([IO.Directory]::Exists($path)) { throw 'Profile destination is a directory.' }
     return $path
 }
@@ -133,8 +158,8 @@ function Invoke-AegisMenuAction {
         if ($Action -ne 'Inspect') { throw 'A move is still unconfirmed. Keep this session open and use Inspect; closing or restarting does not cancel the OS request.' }
     }
     if ($Action -eq 'Quit') { return @{Status='Quit';ExitCode=0;PendingCount=0} }
-    Assert-AegisMenuPlainPath $Session.EnginePath
-    Assert-AegisMenuPlainPath $Session.ConfigPath
+    Assert-AegisPlainPath $Session.EnginePath
+    Assert-AegisPlainPath $Session.ConfigPath
     if ($Action -eq 'EditConfig') {
         & $Session.EditorInvoker $Session.ConfigPath | Out-Null
         return @{Status='ConfigOpened';ExitCode=0;PendingCount=0}
@@ -144,6 +169,7 @@ function Invoke-AegisMenuAction {
         $path=Get-AegisMenuProfilePath $Session $ProfileName
         if ($Action -eq 'SaveProfile' -and [IO.File]::Exists($path) -and -not $OverwriteProfile) { throw 'A saved layout already has this name. Confirm replacement or use another name.' }
         $parameters.ProfilePath=$path
+        if ($Action -eq 'SaveProfile' -and $OverwriteProfile) { $parameters.OverwriteProfile=$true }
     } else {
         if ($Action -eq 'Reflow' -or $null -eq $global:AegisLayoutProfile) { $parameters.ConfigPath=$Session.ConfigPath }
         if ($RuleIds.Count -gt 0) { $parameters.RuleIds=$RuleIds }
@@ -265,8 +291,16 @@ function Invoke-AegisMenuLoop {
     }
 }
 
+function Assert-AegisMenuConsoleInput {
+    # IsInputRedirected is missing on .NET 3.5. Console.KeyAvailable also
+    # throws for redirected input and checks without consuming a character.
+    try { [void][Console]::KeyAvailable }
+    catch { throw 'The Aegis menu requires interactive console input.' }
+}
+
 function Start-AegisMenu {
     param([string]$PackageDirectory,[string]$Requested='')
+    Assert-AegisMenuConsoleInput
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or -not [Environment]::UserInteractive) { throw 'The menu requires an interactive Windows desktop.' }
     $lock=$null;$session=$null
     try {
@@ -274,7 +308,7 @@ function Start-AegisMenu {
         $session=New-AegisMenuSession $PackageDirectory $Requested
         Write-Host ('Aegis user data: '+$session.DataDirectory)
         Write-Host ('Process settings: '+$session.ConfigPath)
-        Write-Host 'One PowerShell session holds homes, Undo and unconfirmed moves. No automatic arrangement.'
+        Write-Host 'This PowerShell session holds homes and Undo. Inspect can reconcile unconfirmed moves across hosts.'
         try { Show-AegisMenuResult (Invoke-AegisMenuAction $session 'Inspect') }
         catch { Write-Warning $_.Exception.Message }
         Invoke-AegisMenuLoop $session

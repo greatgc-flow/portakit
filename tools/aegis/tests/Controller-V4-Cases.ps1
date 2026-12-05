@@ -91,6 +91,13 @@ $script:AegisV4Backend={
         }
     }
     if ($Operation -eq 'Move') {
+        if ($state.SharedMovePath) {
+            $shared=Read-AegisSharedMove $state.SharedMovePath
+            if ($null -eq $shared -or $shared.Window.Id -ne $id) { throw 'Move was dispatched without a published session record.' }
+        }
+        if ($Window.SelectionTitle -and $Window.SelectionTitle -cne $current.Title) {
+            return @{Accepted=$false;ErrorCode=0;Reason='WindowTitleChanged'}
+        }
         if ($id -eq $state.ThrowAfterDispatchId) {$state.PendingTargets[$id]=$Target.Clone();$state.ThrowAfterDispatchId='';throw 'Synthetic backend exception after possible async dispatch.'}
         if ($id -eq $state.HideOnMoveId) {$current.Visible=$false;$state.HideOnMoveId=''}
         if ($state.RejectMoves) {return @{Accepted=$false;ErrorCode=5;Reason='SyntheticRejected'}}
@@ -1043,5 +1050,87 @@ Invoke-AegisV4Case 'V83' 'Simultaneous new windows receive the same home order a
     }
     foreach ($windowId in @('101','102','103')) {
         Assert-AegisV4 (Test-AegisV4TestRect $snapshots[0][$windowId].Rect $snapshots[1][$windowId].Rect) 'Enumeration order changed a new window home rectangle.'
+    }
+}
+
+Invoke-AegisV4Case 'V84' 'Undo retains its original exact title after a broader profile is loaded' {
+    Invoke-AegisV4Fixture {param($f)
+        $window=$f.State.Windows['101']
+        $originalTitle=$window.Title
+        $f.Rules[0].Title=$originalTitle
+        $window.SelectionTitle=$originalTitle
+        $arrange=Invoke-AegisV4TestController $f
+        Assert-AegisV4 ($arrange.ExitCode -eq 0) 'Title-scoped Arrange failed to establish the Undo snapshot.'
+        $arranged=Copy-AegisV4TestRect $window
+        $window.Title='New document';$window.SelectionTitle=''
+        $broadRules=Copy-AegisData $f.Rules;$broadRules[0].Title=''
+        $global:AegisLayoutProfile=New-AegisProfile $broadRules $f.Options $f.State.TopologySignature
+        $f.Rules=$broadRules
+        $undo=Invoke-AegisV4TestController $f Undo -RuleIds editor
+        $entry=$global:AegisUndoState.Entries | Where-Object {$_.Window.Id -eq '101'}
+        Assert-AegisV4 ($entry.Window.SelectionTitle -ceq $originalTitle) 'The original title predicate was lost from the Undo journal.'
+        Assert-AegisV4 (Test-AegisV4TestRect $window $arranged) 'Undo moved the same HWND after its title changed.'
+        Assert-AegisV4 (@($undo.Items | Where-Object {$_.Reason -eq 'WindowTitleChanged'}).Count -eq 1) 'The native title guard was not exercised.'
+    }
+}
+
+Invoke-AegisV4Case 'V85' 'An unconfirmed dispatch blocks a fresh host until that host reconciles the session record' {
+    Invoke-AegisV4Fixture {param($f)
+        $directory=Join-Path ([IO.Path]::GetTempPath()) ('aegis-shared-test-'+[Guid]::NewGuid().ToString('N'))
+        [void][IO.Directory]::CreateDirectory($directory)
+        try {
+            $store=Join-Path $directory 'pending-move.xml'
+            $f.State.SharedMovePath=$store;$f.State.DelayMoves=$true
+            $pending=Invoke-AegisController -Action Arrange -Options $f.Options -Rules $f.Rules -Backend $script:AegisV4Backend -InventoryProvider $script:AegisV4InventoryProvider -SharedMovePath $store
+            Assert-AegisV4 ($pending.Status -eq 'BlockedPending' -and $f.State.PendingTargets.ContainsKey('101')) 'The synthetic OS request did not become pending.'
+            Assert-AegisV4 ([IO.File]::Exists($store)) 'The session record did not survive the originating invocation.'
+            $global:AegisPendingMoves=@() # Simulate loss of the originating host's memory.
+
+            $child=Join-Path $directory 'fresh-host.ps1'
+            [IO.File]::WriteAllText($child,@'
+param([string]$Engine,[string]$Store)
+$ErrorActionPreference='Stop'
+. $Engine -Action Library
+function Test-AegisNativeWindows { return $true }
+function Enter-AegisDpiContext { return @{Mode='Synthetic'} }
+function Exit-AegisDpiContext { return @{Accepted=$true} }
+function Get-AegisSharedMovePath { return $Store }
+function Get-AegisInventory { $script:inventories++;return @{Complete=$false} }
+function Invoke-AegisNative {
+    param($Operation,$Window,$Target)
+    if ($Operation -eq 'Context') { return @{Complete=$true;DesktopSafe=$true;TopologySignature='M1:0,0,1600,1000'} }
+    if ($Operation -ne 'Observe') { exit 7 }
+    if ($script:retired) { return @{Exists=$false;SameIdentity=$false;Reason='WindowMissing'} }
+    return @{Exists=$true;SameIdentity=$true;Reason='Observed'}
+}
+function Invoke-Probe {
+    param($Action)
+    Invoke-AegisMain @{Action=$Action;PassThru=$true} @{} $Engine
+}
+$script:inventories=0
+$blocked=Invoke-Probe Arrange
+if ($blocked.Status -ne 'BlockedPending' -or $blocked.ExitCode -ne 3 -or $blocked.PendingCount -ne 1 -or $script:inventories -ne 0) { Write-Host $blocked.Detail;exit 2 }
+$stillPending=Invoke-Probe Inspect
+if ($stillPending.Status -ne 'BlockedPending' -or -not [IO.File]::Exists($Store)) { exit 3 }
+$script:retired=$true
+$resolved=Invoke-Probe Inspect
+if ([IO.File]::Exists($Store) -or @($resolved.Items | Where-Object {$_.Reason -eq 'OriginalIdentityRetired'}).Count -ne 1) { exit 4 }
+$after=Invoke-Probe Arrange
+if ($after.Status -ne 'BlockedInventory' -or $script:inventories -ne 2) { exit 5 }
+exit 0
+'@)
+            $runtime=Join-Path $PSHOME 'powershell.exe'
+            if (-not [IO.File]::Exists($runtime)) { $runtime=Join-Path $PSHOME 'pwsh.exe' }
+            if (-not [IO.File]::Exists($runtime)) { $runtime=Join-Path $PSHOME 'pwsh' }
+            $info=New-Object Diagnostics.ProcessStartInfo
+            $info.FileName=$runtime
+            $info.Arguments='-NoLogo -NoProfile -NonInteractive -File "'+$child+'" -Engine "'+$ScriptPath+'" -Store "'+$store+'"'
+            $info.UseShellExecute=$false;$info.CreateNoWindow=$true
+            $probe=[Diagnostics.Process]::Start($info)
+            try {
+                $probe.WaitForExit()
+                Assert-AegisV4 ($probe.ExitCode -eq 0) ('Fresh host failed the session guard probe: '+$probe.ExitCode)
+            } finally { $probe.Dispose() }
+        } finally { [IO.Directory]::Delete($directory,$true) }
     }
 }

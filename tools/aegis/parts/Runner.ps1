@@ -17,6 +17,17 @@
     if ($Report.ProfileRevision -eq 0 -and @($Report.Items | Where-Object {$_.Status -eq 'Planned'}).Count -eq 0) { Write-Host '설정 예: -ConfigPath .\Aegis.Processes.csv. 허용한 프로세스의 보이는 일반 창만 대상입니다.' }
 }
 
+function Get-AegisSharedMovePath {
+    # The Local mutex and this machine-wide file both use the Windows session.
+    # The file survives the last host exiting. Access failures stop geometry.
+    $root=[Environment]::GetFolderPath([Environment+SpecialFolder]::CommonApplicationData)
+    if ([string]::IsNullOrEmpty($root)) { throw 'Shared Aegis session storage is unavailable.' }
+    $process=[Diagnostics.Process]::GetCurrentProcess()
+    try { $directory=[IO.Path]::Combine($root,('PortaKit-Aegis-Session-'+$process.SessionId)) }
+    finally { $process.Dispose() }
+    return [IO.Path]::Combine($directory,'pending-move.xml')
+}
+
 function Invoke-AegisMain {
     param($Arguments,$BoundParameters,[string]$SourcePath)
     Set-StrictMode -Off
@@ -33,11 +44,12 @@ function Invoke-AegisMain {
     $mutex=$null;$ownsMutex=$false;$dpi=$null;$result=$null
     $totalTimer=[Diagnostics.Stopwatch]::StartNew()
     try {
+        if ($Arguments.OverwriteProfile -and $actionName -ne 'SaveProfile') { throw 'OverwriteProfile applies only to SaveProfile.' }
         if ($actionName -eq 'SaveProfile' -or $actionName -eq 'LoadProfile') {
             if ($Arguments.Preview) { throw 'Preview applies only to window actions.' }
             if ([string]::IsNullOrEmpty([string]$Arguments.ProfilePath)) { throw 'ProfilePath is required.' }
             if ($null -ne $global:AegisPendingMoves -and @($global:AegisPendingMoves).Count -gt 0) { throw 'Pending requests must resolve before a profile can be saved or loaded.' }
-            if ($actionName -eq 'SaveProfile') { Save-AegisProfile -LayoutProfile $global:AegisLayoutProfile -Path $Arguments.ProfilePath }
+            if ($actionName -eq 'SaveProfile') { Save-AegisProfile -LayoutProfile $global:AegisLayoutProfile -Path $Arguments.ProfilePath -OverwriteProfile:([bool]$Arguments.OverwriteProfile) }
             else { $global:AegisLayoutProfile=Import-AegisProfile -Path $Arguments.ProfilePath }
             $result=New-AegisReport $actionName $false;$result.Status='Complete';$result.ExitCode=0;$result.ProfileRevision=$global:AegisLayoutProfile.Revision
         } else {
@@ -55,7 +67,7 @@ function Invoke-AegisMain {
             try { $ownsMutex=$mutex.WaitOne(0,$false) } catch [Threading.AbandonedMutexException] { $ownsMutex=$true }
             if (-not $ownsMutex) { throw 'Another Aegis operation is active in this session.' }
             $dpi=Enter-AegisDpiContext
-            $result=Invoke-AegisController -Action $actionName -Options $effectiveOptions -Rules $effectiveRules -RuleIds $Arguments.RuleIds -Tier $Arguments.Tier -GroupId $Arguments.GroupId -KeepSize:([bool]$Arguments.KeepSize) -ReleaseAbsent:([bool]$Arguments.ReleaseAbsent) -Preview:([bool]$Arguments.Preview)
+            $result=Invoke-AegisController -Action $actionName -Options $effectiveOptions -Rules $effectiveRules -RuleIds $Arguments.RuleIds -Tier $Arguments.Tier -GroupId $Arguments.GroupId -KeepSize:([bool]$Arguments.KeepSize) -ReleaseAbsent:([bool]$Arguments.ReleaseAbsent) -Preview:([bool]$Arguments.Preview) -SharedMovePath (Get-AegisSharedMovePath)
             $result.DpiMode=$dpi.Mode
         }
     } catch {
@@ -82,6 +94,6 @@ function Invoke-AegisMain {
 }
 
 if ($Action -eq 'Library') { return }
-$aegisInvocation=@{Action=$Action;Options=$Options;Rules=$Rules;ConfigPath=$ConfigPath;ProfilePath=$ProfilePath;RuleIds=$RuleIds;Tier=$Tier;GroupId=$GroupId;KeepSize=[bool]$KeepSize;ReleaseAbsent=[bool]$ReleaseAbsent;Preview=[bool]$Preview;PassThru=[bool]$PassThru}
+$aegisInvocation=@{Action=$Action;Options=$Options;Rules=$Rules;ConfigPath=$ConfigPath;ProfilePath=$ProfilePath;OverwriteProfile=[bool]$OverwriteProfile;RuleIds=$RuleIds;Tier=$Tier;GroupId=$GroupId;KeepSize=[bool]$KeepSize;ReleaseAbsent=[bool]$ReleaseAbsent;Preview=[bool]$Preview;PassThru=[bool]$PassThru}
 Invoke-AegisMain -Arguments $aegisInvocation -BoundParameters $PSBoundParameters -SourcePath $MyInvocation.MyCommand.Path
 if ($ExitWithCode) { exit $global:AegisLastExitCode }

@@ -99,9 +99,9 @@ try {
             Assert-Menu (-not [IO.Directory]::Exists($nested)) 'Rejected data location was created.'
             $unc='\\server\share'
             Assert-Menu ($unc[0] -eq [char]92 -and $unc[1] -eq [char]92 -and $unc[2] -ne [char]92) 'UNC fixture does not start with exactly two backslashes.'
-            $uncReason='';try {[void](Get-AegisMenuLocalPath $unc)} catch {$uncReason=$_.Exception.Message}
+            $uncReason='';try {[void](Get-AegisLocalPath $unc)} catch {$uncReason=$_.Exception.Message}
             Assert-Menu ($uncReason -eq 'Use a literal local filesystem path.') 'UNC was not rejected by the local-path guard.'
-            foreach ($bad in @('//server/share','Env:\TEMP','name:stream','bad*path',('bad'+[char]10+'path'))) {Reject-Menu {Get-AegisMenuLocalPath $bad}}
+            foreach ($bad in @('//server/share','Env:\TEMP','name:stream','bad*path',('bad'+[char]10+'path'))) {Reject-Menu {Get-AegisLocalPath $bad}}
         }
     }
     Case-Menu 'M04' 'Explicit user data location supports spaces and Unicode without command interpolation' {
@@ -192,9 +192,10 @@ try {
             $target=Join-Path $directory 'target';$link=Join-Path $directory 'linked';[void][IO.Directory]::CreateDirectory($target)
             if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
                 $cmd=[IO.Path]::Combine([Environment]::GetFolderPath([Environment+SpecialFolder]::System),'cmd.exe')
-                & $cmd /d /c ('mklink /J "'+$link+'" "'+$target+'"') | Out-Null
-            } else { & /bin/ln -s $target $link }
-            Assert-Menu ($LASTEXITCODE -eq 0) 'Could not create isolated link fixture.'
+                $junction=Start-Process -FilePath $cmd -ArgumentList ('/d /c mklink /J "'+$link+'" "'+$target+'"') -WindowStyle Hidden -Wait -PassThru
+                $linkExit=$junction.ExitCode
+            } else { & /bin/ln -s $target $link; $linkExit=$LASTEXITCODE }
+            Assert-Menu ($linkExit -eq 0) 'Could not create isolated link fixture.'
             try { Reject-Menu {Initialize-AegisMenuData $package $link};Assert-Menu ([IO.Directory]::GetFileSystemEntries($target).Length -eq 0) 'Data was written through a link.' }
             finally { [IO.Directory]::Delete($link) }
         }
@@ -204,13 +205,19 @@ try {
         $child=Join-Path $menuFixtureRoot 'lock-probe.ps1'
         [IO.File]::WriteAllText($child,('param([string]$MenuPath,[string]$MutexName)'+"`r`n"+'. $MenuPath -Library'+"`r`n"+'$handle=$null;try {$handle=Enter-AegisMenuLock $MutexName;exit 0} catch {exit 6} finally {Exit-AegisMenuLock $handle}'))
         $runtime=Join-Path $PSHOME 'powershell.exe';if (-not [IO.File]::Exists($runtime)) {$runtime=Join-Path $PSHOME 'pwsh.exe'};if (-not [IO.File]::Exists($runtime)) {$runtime=Join-Path $PSHOME 'pwsh'}
+        $info=New-Object Diagnostics.ProcessStartInfo
+        $info.FileName=$runtime
+        $info.Arguments='-NoLogo -NoProfile -NonInteractive -File "'+$child+'" -MenuPath "'+$MenuPath+'" -MutexName '+$name
+        $info.UseShellExecute=$false;$info.CreateNoWindow=$true
         $handle=Enter-AegisMenuLock $name
         try {
-            & $runtime -NoLogo -NoProfile -NonInteractive -File $child -MenuPath $MenuPath -MutexName $name
-            Assert-Menu ($LASTEXITCODE -eq 6) 'Second host entered the same menu session.'
+            $probe=[Diagnostics.Process]::Start($info)
+            try { $probe.WaitForExit();Assert-Menu ($probe.ExitCode -eq 6) 'Second host entered the same menu session.' }
+            finally { $probe.Dispose() }
         } finally {Exit-AegisMenuLock $handle}
-        & $runtime -NoLogo -NoProfile -NonInteractive -File $child -MenuPath $MenuPath -MutexName $name
-        Assert-Menu ($LASTEXITCODE -eq 0) 'Session mutex remained held after exit.'
+        $probe=[Diagnostics.Process]::Start($info)
+        try { $probe.WaitForExit();Assert-Menu ($probe.ExitCode -eq 0) 'Session mutex remained held after exit.' }
+        finally { $probe.Dispose() }
     }
     Case-Menu 'M14' 'Unknown actions and malformed engine reports cannot be reported as success' {
         Fixture-Menu {param($s,$package,$directory)
@@ -279,6 +286,64 @@ try {
         Assert-Menu ($display -match 'target_failed' -and $display -match 'target_uncertain' -and $display -match 'target_denied') 'Actionable rows placed after forty successful rows were lost.'
         Assert-Menu ($display.IndexOf('target_failed') -lt $display.IndexOf('normal_0')) 'Actionable rows were not prioritized.'
         Assert-Menu ([regex]::Matches($display,'(?m)^\s*(normal_[0-9]+|target_failed|target_uncertain|target_denied)\s').Count -eq 40 -and $display -match 'Additional relevant rows omitted: 4') 'Visible rows exceeded forty or the omitted count was incorrect.'
+    }
+    Case-Menu 'M19' 'Installer backup and stage siblings and their descendants are rejected before creation' {
+        Fixture-Menu {param($s,$package,$directory)
+            foreach ($name in @('PROGRAM.OLD','.portakit-stage-aegis.tmp')) {
+                $reserved=Join-Path $directory $name
+                Reject-Menu {Initialize-AegisMenuData $package $reserved}
+                Reject-Menu {Initialize-AegisMenuData $package (Join-Path $reserved 'nested')}
+                Assert-Menu (-not [IO.Directory]::Exists($reserved)) 'A reserved installer path was created.'
+            }
+            $safe=Join-Path $directory 'program.old-data'
+            Assert-Menu ((Get-AegisMenuDataDirectory $package $safe) -eq $safe) 'A distinct user directory was rejected.'
+        }
+    }
+    Case-Menu 'M20' 'A profile created between menu check and save requires explicit replacement' {
+        Fixture-Menu {param($s,$package,$directory)
+            . $ProductPath -Action Library
+            $global:AegisLayoutProfile=New-AegisProfile @() (New-AegisOptions) 'SyntheticSave'
+            $s.EngineInvoker={param($Path,$Parameters)
+                [void]$script:menuCalls.Add($Parameters.Clone())
+                if (-not [IO.File]::Exists($Parameters.ProfilePath)) {
+                    [IO.File]::WriteAllText($Parameters.ProfilePath,'concurrent profile')
+                }
+                & $ProductPath @Parameters
+            }
+            $path=Get-AegisMenuProfilePath $s home
+            $collision=Invoke-AegisMenuAction $s SaveProfile
+            Assert-Menu ($collision.ExitCode -eq 2 -and $collision.Detail -match 'already exists') 'A concurrent save did not report a collision.'
+            Assert-Menu ([IO.File]::ReadAllText($path) -ceq 'concurrent profile') 'Save without confirmation replaced the concurrent profile.'
+            $s.EngineInvoker={param($Path,$Parameters)
+                [void]$script:menuCalls.Add($Parameters.Clone())
+                return @{Status='Complete';ExitCode=0;PendingCount=0}
+            }
+            [void](Invoke-AegisMenuAction $s SaveProfile -OverwriteProfile)
+            Assert-Menu ($script:menuCalls[1].OverwriteProfile) 'Explicit authorization was not forwarded to storage.'
+        }
+    }
+    Case-Menu 'M21' 'Redirected stdin ending in a bare Arrange command cannot start the menu' {
+        $child=Join-Path $menuFixtureRoot 'input-probe.ps1'
+        [IO.File]::WriteAllText($child,@'
+param([string]$MenuPath)
+. $MenuPath -Library
+function New-AegisMenuSession { return @{} }
+function Invoke-AegisMenuAction { exit 7 }
+try { Start-AegisMenu 'unused'; exit 8 }
+catch { if ($_.Exception.Message -match 'interactive console input') { exit 0 }; exit 9 }
+'@)
+        $info=New-Object Diagnostics.ProcessStartInfo
+        $info.FileName=Join-Path $PSHOME 'powershell.exe'
+        if (-not [IO.File]::Exists($info.FileName)) { $info.FileName=Join-Path $PSHOME 'pwsh.exe' }
+        if (-not [IO.File]::Exists($info.FileName)) { $info.FileName=Join-Path $PSHOME 'pwsh' }
+        $info.Arguments='-NoLogo -NoProfile -File "'+$child+'" -MenuPath "'+$MenuPath+'"'
+        $info.UseShellExecute=$false;$info.RedirectStandardInput=$true;$info.CreateNoWindow=$true
+        $probe=[Diagnostics.Process]::Start($info)
+        try {
+            $probe.StandardInput.Write('3');$probe.StandardInput.Close()
+            if (-not $probe.WaitForExit(15000)) { $probe.Kill();throw 'The redirected menu did not exit.' }
+            Assert-Menu ($probe.ExitCode -eq 0) ('Redirected input reached startup or dispatch: '+$probe.ExitCode)
+        } finally { $probe.Dispose() }
     }
     $passed=@($menuResults | Where-Object {$_.Status -eq 'PASS'}).Count
     $summary=New-Object PSObject -Property @{Total=$menuResults.Count;Passed=$passed;Failed=($menuResults.Count-$passed);Cases=$menuResults.ToArray();ProductSha256=(Hash-Menu $ProductPath);MenuSha256=(Hash-Menu $MenuPath);EngineVersion=[string]$PSVersionTable.PSVersion;ClrVersion=[string][Environment]::Version;ActualPS2Execution='NOT_RUN';ActualWindowsUI='NOT_RUN';Boundary='Actual menu loop with synthetic console/engine/editor; isolated filesystem and process mutex checks only'}

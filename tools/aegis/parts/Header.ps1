@@ -14,7 +14,9 @@ param(
     [string]$ProfilePath='',[string[]]$RuleIds=@(),
     [ValidateRange(0,3)][int]$Tier=0,[string]$GroupId='',
     [switch]$KeepSize,[switch]$ReleaseAbsent,[switch]$Preview,
-    [switch]$PassThru,[switch]$ExitWithCode
+    [switch]$PassThru,[switch]$ExitWithCode,[switch]$OverwriteProfile
 )
 
 function Get-AegisVersion { return '4.1.0-ps2' }
+
+$script:AegisPackageDirectory=Split-Path -Parent $MyInvocation.MyCommand.Path

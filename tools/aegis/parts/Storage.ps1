@@ -1,4 +1,57 @@
 ﻿# Explicit local data I/O. Configuration is never dot-sourced or evaluated.
+# BEGIN shared user path checks
+function Get-AegisLocalPath {
+    param([string]$Path)
+    if ([string]::IsNullOrEmpty($Path) -or $Path.Length -gt 1024 -or $Path -match '[\x00-\x1f"*?]' -or $Path.StartsWith('\\') -or $Path.StartsWith('//')) { throw 'Use a literal local filesystem path.' }
+    if ($Path -match ':' -and $Path -notmatch '\A[A-Za-z]:[\\/][^:]*\z') { throw 'Use a local absolute drive path, not a provider or stream path.' }
+    if (-not [IO.Path]::IsPathRooted($Path)) {
+        $location=Get-Location
+        if ($location.Provider.Name -ne 'FileSystem') { throw 'Relative paths require a filesystem working directory.' }
+        $Path=[IO.Path]::Combine($location.ProviderPath,$Path)
+    }
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and $Path -match '(?:^|[\/])(?!(?:\.|\.\.)(?:[\/]|$))[^\/]*[. ](?:[\/]|$)') {
+        throw 'Windows path components cannot end in a dot or space.'
+    }
+    $full=[IO.Path]::GetFullPath($Path)
+    if ($full.Length -gt [IO.Path]::GetPathRoot($full).Length) {
+        return $full.TrimEnd([char[]]@([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar))
+    }
+    return $full
+}
+
+function Assert-AegisPlainPath {
+    param([string]$Path)
+    $cursor=Get-AegisLocalPath $Path
+    while (-not [string]::IsNullOrEmpty($cursor)) {
+        try {
+            $attributes=[IO.File]::GetAttributes($cursor)
+            if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Symbolic links, junctions and reparse paths are not supported.' }
+        } catch [IO.FileNotFoundException] { } catch [IO.DirectoryNotFoundException] { }
+        $parent=[IO.Path]::GetDirectoryName($cursor)
+        if ([string]::Equals($cursor,$parent,[StringComparison]::OrdinalIgnoreCase)) { break }
+        $cursor=$parent
+    }
+}
+
+function Assert-AegisUserPath {
+    param([string]$PackageDirectory,[string]$Path)
+    $separators=[char[]]@([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar)
+    $package=(Get-AegisLocalPath $PackageDirectory).TrimEnd($separators)
+    $root=[IO.Path]::GetDirectoryName($package).TrimEnd($separators)+[IO.Path]::DirectorySeparatorChar
+    if ($Path.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)) {
+        $sibling=$Path.Substring($root.Length).Split($separators)[0]
+        if ([string]::Equals($sibling,[IO.Path]::GetFileName($package),[StringComparison]::OrdinalIgnoreCase) -or
+            $sibling.EndsWith('@INSTALLER_BACKUP_SUFFIX@',[StringComparison]::OrdinalIgnoreCase) -or
+            $sibling.StartsWith('@INSTALLER_PREFIX@',[StringComparison]::OrdinalIgnoreCase)) {
+            throw 'User data must be outside the Aegis package and PortaKit installer paths.'
+        }
+    }
+    Assert-AegisPlainPath $PackageDirectory
+    Assert-AegisPlainPath $Path
+}
+
+# END shared user path checks
+
 function Get-AegisDataPath {
     param([string]$Path,[bool]$MustExist=$true)
     if ([string]::IsNullOrEmpty($Path) -or $Path.Length -gt 1024 -or $Path.StartsWith('\\') -or $Path.StartsWith('//')) { throw 'Use an explicit local file path; network/device paths are not supported.' }
@@ -95,9 +148,12 @@ function Get-AegisXmlChildren {
 }
 
 function Save-AegisProfile {
-    param([hashtable]$LayoutProfile,[string]$Path)
+    param([hashtable]$LayoutProfile,[string]$Path,[switch]$OverwriteProfile)
     Test-AegisProfile $LayoutProfile
-    $full=Get-AegisDataPath $Path $false
+    $full=Get-AegisLocalPath $Path
+    if ([IO.Path]::GetExtension($full) -ine '.xml') { throw 'ProfilePath must have an .xml extension.' }
+    Assert-AegisUserPath $script:AegisPackageDirectory $full
+    [void](Get-AegisDataPath $full $false)
     $temporary=[IO.Path]::Combine([IO.Path]::GetDirectoryName($full),('.aegis-profile-'+[Guid]::NewGuid().ToString('N')+'.tmp'))
     $writer=$null;$stream=$null
     try {
@@ -136,13 +192,22 @@ function Save-AegisProfile {
         # Check our serialized data before an atomic replacement. Never delete
         # the previous good file as a fallback for a failed replacement.
         [void](Import-AegisProfile $temporary)
-        if ([IO.File]::Exists($full)) {
+        Assert-AegisUserPath $script:AegisPackageDirectory $full
+        if ($OverwriteProfile -and [IO.File]::Exists($full)) {
             # The PS2 method binder converts a null string argument to ''.
             # Reflection preserves the null backup-name accepted by File.Replace.
             $replaceMethod=[IO.File].GetMethod('Replace',[type[]]@([string],[string],[string]))
             [void]$replaceMethod.Invoke($null,[object[]]@($temporary,$full,$null))
         }
-        else { [IO.File]::Move($temporary,$full) }
+        else {
+            try { [IO.File]::Move($temporary,$full) }
+            catch [IO.IOException] {
+                if ([IO.File]::Exists($full) -or [IO.Directory]::Exists($full)) {
+                    throw 'Profile destination already exists. Authorize replacement or use another name.'
+                }
+                throw
+            }
+        }
     } finally {
         if ($null -ne $writer) { $writer.Close() }
         if ($null -ne $stream) { $stream.Close() }
@@ -150,19 +215,23 @@ function Save-AegisProfile {
     }
 }
 
-function Import-AegisProfile {
-    param([string]$Path)
-    $full=Get-AegisDataPath $Path $true
+function Read-AegisDataXml {
+    param([string]$Full)
     $reader=$null;$textReader=$null
     try {
         $settings=New-Object Xml.XmlReaderSettings
         $settings.ProhibitDtd=$true;$settings.XmlResolver=$null;$settings.IgnoreWhitespace=$true;$settings.IgnoreComments=$true
-        $content=Read-AegisBoundedDataText $full
+        $content=Read-AegisBoundedDataText $Full
         $textReader=New-Object IO.StringReader $content
         $reader=[Xml.XmlReader]::Create($textReader,$settings)
         $document=New-Object Xml.XmlDocument;$document.XmlResolver=$null;$document.Load($reader)
     } finally { if ($null -ne $reader) { $reader.Close() };if ($null -ne $textReader) { $textReader.Close() } }
-    $rootNode=$document.DocumentElement
+    return $document.DocumentElement
+}
+
+function Import-AegisProfile {
+    param([string]$Path)
+    $rootNode=Read-AegisDataXml (Get-AegisDataPath $Path $true)
     if ($null -eq $rootNode -or $rootNode.Name -cne 'AegisProfile' -or -not [string]::IsNullOrEmpty($rootNode.NamespaceURI)) { throw 'Invalid profile document root.' }
     $layoutProfile=Read-AegisXmlAttributes $rootNode @('SchemaVersion','Revision','CreatedUtc','TopologySignature','PolicyFingerprint') @('SchemaVersion','Revision')
     $sections=Get-AegisXmlChildren $rootNode @('Options','Rules','Slots','Zones')

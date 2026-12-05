@@ -21,8 +21,9 @@ Undo, 설정 편집, 프로필 저장/불러오기를 같은 PowerShell 호스�
 일반 Return은 저장된 정상 크기/위치로 복귀합니다. KeepSize는 작업 크기를 유지합니다.
 Reflow는 편집한 CSV를 다시 읽어 배치를 재계산합니다.
 
-정상 홈/Undo/미확인 요청(Pending)은 세션 상태입니다. 저장 프로필은 정상 홈과 정책을
-보존하지만 Undo/Pending을 저장하지 않습니다. Pending이 남으면 상태를 먼저 확인합니다.
+정상 홈과 Undo는 현재 PowerShell 호스트에 유지됩니다. 저장 프로필에는 정상 홈과 정책을
+기록합니다. 미확인 이동 요청은 Windows 세션에서 공유되며, 호스트를 닫아도 남습니다.
+이동이 확인되거나 원래 창이 사라질 때까지 Inspect로 상태를 확인합니다.
 새 PowerShell을 열어 미확인 요청 보호를 우회하지 마세요. 실행 중인 메뉴는 중복 실행을 막습니다.
 세션을 끝낸 뒤 다시 사용하려면 저장한 프로필을 명시적으로 불러오거나 새 배치를 설정합니다.
 
@@ -60,8 +61,10 @@ PortaKit/Python 없이 기존 PowerShell 창에서 Aegis.ps1과 자신의 CSV로
   & .\Aegis.ps1 -Action Return -RuleIds terminal
   & .\Aegis.ps1 -Action Return -RuleIds terminal -KeepSize
   & .\Aegis.ps1 -Action Reflow -Tier 2 -GroupId work -Preview
-  & .\Aegis.ps1 -Action SaveProfile -ProfilePath .\Aegis.Home.xml
-  & .\Aegis.ps1 -Action LoadProfile -ProfilePath .\Aegis.Home.xml
+  New-Item -ItemType Directory -Force ..\aegis-data | Out-Null
+  & .\Aegis.ps1 -Action SaveProfile -ProfilePath ..\aegis-data\Aegis.Home.xml
+  & .\Aegis.ps1 -Action LoadProfile -ProfilePath ..\aegis-data\Aegis.Home.xml
+  # 기존 프로필을 교체하려면 SaveProfile에 -OverwriteProfile을 추가합니다.
 이 명령들도 같은 PowerShell 세션에서 실행합니다. 자동 실행 정책 우회나 권한 상승은 하지 않습니다.
 PS2 기능을 설치하거나 -Version 2를 강제로 적용하지 않습니다.
 

@@ -14,10 +14,12 @@ param(
     [string]$ProfilePath='',[string[]]$RuleIds=@(),
     [ValidateRange(0,3)][int]$Tier=0,[string]$GroupId='',
     [switch]$KeepSize,[switch]$ReleaseAbsent,[switch]$Preview,
-    [switch]$PassThru,[switch]$ExitWithCode
+    [switch]$PassThru,[switch]$ExitWithCode,[switch]$OverwriteProfile
 )
 
 function Get-AegisVersion { return '4.1.0-ps2' }
+
+$script:AegisPackageDirectory=Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Operational policy. Data-only configuration, Windows PowerShell 2.0 syntax.
 function Get-AegisValue {
@@ -1793,16 +1795,62 @@ function Wait-AegisObservation {
     }
 }
 
+function Write-AegisSharedMove {
+    param([string]$Path,$Entry)
+    $parent=[IO.Path]::GetDirectoryName($Path)
+    Assert-AegisPlainPath $Path
+    [void][IO.Directory]::CreateDirectory($parent)
+    Assert-AegisPlainPath $Path
+
+    $document=New-Object Xml.XmlDocument
+    $root=$document.AppendChild($document.CreateElement('PendingMove'))
+    $root.SetAttribute('Id',$Entry.SharedId)
+    $root.SetAttribute('TopologySignature',$Entry.TopologySignature)
+    $root.SetAttribute('Tolerance',[string]$Entry.Tolerance)
+    $identity=$root.AppendChild($document.CreateElement('Identity'))
+    $target=$root.AppendChild($document.CreateElement('Target'))
+    $fields=Get-AegisIdentity $Entry.Window
+    foreach ($name in $fields.Keys) { $identity.SetAttribute($name,$fields[$name]) }
+    foreach ($name in @('Left','Top','Width','Height')) { $target.SetAttribute($name,[string]$Entry.Target[$name]) }
+
+    $temporary=[IO.Path]::Combine($parent,($Entry.SharedId+'.tmp'))
+    try {
+        [IO.File]::WriteAllText($temporary,$document.OuterXml)
+        # Publish before dispatch. An interrupted write cannot publish partial XML.
+        [IO.File]::Move($temporary,$Path)
+    } finally { [IO.File]::Delete($temporary) }
+}
+
+function Read-AegisSharedMove {
+    param([string]$Path)
+    Assert-AegisPlainPath $Path
+    try { $root=Read-AegisDataXml $Path }
+    catch [IO.FileNotFoundException] { return $null }
+    catch [IO.DirectoryNotFoundException] { return $null }
+    if ($null -eq $root -or $root.Name -cne 'PendingMove') { throw 'Invalid Aegis session move record.' }
+    $entry=Read-AegisXmlAttributes $root @('Id','TopologySignature','Tolerance') @('Tolerance')
+    $children=Get-AegisXmlChildren $root @('Identity','Target')
+    $entry.Window=Read-AegisXmlAttributes $children.Identity @('Id','ProcessId','ThreadId','ProcessStart','ClassName')
+    $entry.Target=Read-AegisXmlAttributes $children.Target @('Left','Top','Width','Height') @('Left','Top','Width','Height')
+    if ($entry.Id -cnotmatch '\A[0-9a-f]{32}\z' -or [string]::IsNullOrEmpty($entry.TopologySignature) -or
+        $entry.Tolerance -lt 0 -or $entry.Tolerance -gt 8 -or -not (Test-AegisRectMatch $entry.Target $entry.Target 0)) {
+        throw 'Invalid Aegis session move record.'
+    }
+    $entry.SharedId=$entry.Id
+    $entry.Pending=$true
+    return $entry
+}
+
 function Resolve-AegisPendingMoves {
-    param([scriptblock]$Backend,$Run)
+    param([scriptblock]$Backend,$Run,[object[]]$Entries)
     $remaining=New-Object System.Collections.ArrayList; $outcomes=New-Object System.Collections.ArrayList
-    foreach ($entry in @($global:AegisPendingMoves)) {
+    foreach ($entry in $Entries) {
         $resolved=$false; $observation=$null
         try {
             $observation=Invoke-AegisBoundedBackend $Backend 'Observe' $entry.Window $null $Run
             $failure=Get-AegisObservationFailure $observation
             if ($null -ne $failure -and $failure.Status -eq 'Disappeared') { $entry.Unavailable=$true; $resolved=$true }
-            elseif ($null -eq $failure -and (Test-AegisRectMatch $observation $entry.Target $Run.Options.Tolerance)) {
+            elseif ($null -eq $failure -and (Test-AegisRectMatch $observation $entry.Target (Get-AegisValue $entry 'Tolerance' $Run.Options.Tolerance))) {
                 $context=Invoke-AegisBoundedBackend $Backend 'Context' $null $null $Run
                 if (Test-AegisConfirmationContext $context $entry.TopologySignature) {
                     $entry.After=Get-AegisRect $observation; $entry.Confirmed=$true; $entry.Pending=$false
@@ -1820,8 +1868,7 @@ function Resolve-AegisPendingMoves {
             [void]$outcomes.Add($item)
         }
     }
-    $global:AegisPendingMoves=$remaining.ToArray()
-    return $outcomes.ToArray()
+    return @{Remaining=$remaining.ToArray();Outcomes=$outcomes.ToArray()}
 }
 
 function Invoke-AegisWindowChange {
@@ -1830,7 +1877,7 @@ function Invoke-AegisWindowChange {
     # publish journal changes or enter the native mutation boundary.
     if ($Preview) { $Entry=Copy-AegisData $Entry }
     $window=$Entry.Window; $outcome=New-AegisOutcome $window 'Deferred' 'NotApplied' $Plan
-    $issued=$false;$Run.LastDispatchStarted=$false
+    $issued=$false;$saved=$false;$Run.LastDispatchStarted=$false
     try {
         $before=Invoke-AegisBoundedBackend $Backend 'Observe' $window $null $Run; $outcome.Actual=$before
         $failure=Get-AegisObservationFailure $before
@@ -1867,26 +1914,33 @@ function Invoke-AegisWindowChange {
         if ($Operation -ne 'Undo') { $Entry.Before=Get-AegisRect $before; $Entry.BeforeMonitor=Copy-AegisData $before.Monitor }
         $Entry.Target=Get-AegisRect $target; $Entry.Operation=$Operation;$Entry.TopologySignature=$Run.TopologySignature
         $outcome.Attempted=$true; $Entry.Attempted=$true
+        if (-not [string]::IsNullOrEmpty($Run.SharedMovePath)) {
+            $Entry.SharedId=[Guid]::NewGuid().ToString('N')
+            $Entry.Tolerance=$Run.Options.Tolerance
+            Write-AegisSharedMove $Run.SharedMovePath $Entry
+            $saved=$true
+        }
         $request=Invoke-AegisBoundedBackend $Backend 'Move' $window $target $Run
         $issued=[bool](Get-AegisValue $request 'Accepted' $false) -or [bool](Get-AegisValue $request 'MayBePending' $false)
         if (-not $issued) {
             $outcome.Status='Failed'; $outcome.Reason='MoveRequestRejected'
             if ($null -ne $request) { $outcome.ErrorCode=Get-AegisValue $request 'ErrorCode' 0; $outcome.Reason=[string](Get-AegisValue $request 'Reason' 'MoveRequestRejected') }
-            return $outcome
+        } else {
+            $Entry.Pending=$true
+            $check=Wait-AegisObservation $window $target $Backend $Run; $outcome.Actual=$check.Actual
+            if ($check.Status -eq 'Matched') {
+                $Entry.After=Get-AegisRect $check.Actual; $Entry.Confirmed=$true; $Entry.Pending=$false
+                $outcome.Status='Moved'; $outcome.Reason='TargetObserved'
+                if ($Operation -eq 'Undo') { $Entry.Restored=$true; $outcome.Status='Restored';$outcome.Reason='OriginalGeometryObserved' }
+            } elseif ($check.Status -eq 'Disappeared') {
+                $Entry.Unavailable=$true;$Entry.Pending=$false;$outcome.Status='Disappeared';$outcome.Reason=$check.Reason
+            } else { $outcome.Status='Uncertain';$outcome.Reason=('Pending:'+ $check.Reason) }
         }
-        $Entry.Pending=$true
-        $check=Wait-AegisObservation $window $target $Backend $Run; $outcome.Actual=$check.Actual
-        if ($check.Status -eq 'Matched') {
-            $Entry.After=Get-AegisRect $check.Actual; $Entry.Confirmed=$true; $Entry.Pending=$false
-            $outcome.Status='Moved'; $outcome.Reason='TargetObserved'
-            if ($Operation -eq 'Undo') { $Entry.Restored=$true; $outcome.Status='Restored';$outcome.Reason='OriginalGeometryObserved' }
-        } elseif ($check.Status -eq 'Disappeared') {
-            $Entry.Unavailable=$true;$Entry.Pending=$false;$outcome.Status='Disappeared';$outcome.Reason=$check.Reason
-        } else { $outcome.Status='Uncertain';$outcome.Reason=('Pending:'+ $check.Reason) }
     } catch {
         $outcome.Reason=$_.Exception.Message
         if ($issued -or $Run.LastDispatchStarted) { $Entry.Pending=$true; $outcome.Status='Uncertain' } else { $outcome.Status='Deferred' }
     }
+    if ($saved -and -not $Entry.Pending) { [IO.File]::Delete($Run.SharedMovePath) }
     if ($Entry.Pending -and -not $Entry.Unavailable) { $global:AegisPendingMoves=@($global:AegisPendingMoves)+@($Entry) }
     return $outcome
 }
@@ -1937,14 +1991,14 @@ function Invoke-AegisController {
         [scriptblock]$Backend={param($Operation,$Window,$Target) Invoke-AegisNative $Operation $Window $Target},
         [scriptblock]$InventoryProvider={param($Options,$Rules) Get-AegisInventory -Options $Options -Rules $Rules},
         [string[]]$RuleIds=@(),[int]$Tier=0,[string]$GroupId='',
-        [switch]$KeepSize,[switch]$ReleaseAbsent,[switch]$Preview)
+        [switch]$KeepSize,[switch]$ReleaseAbsent,[switch]$Preview,[string]$SharedMovePath='')
     # The caller's strict mode is restored automatically when this function exits.
     Set-StrictMode -Off
     $timer=[Diagnostics.Stopwatch]::StartNew()
     $isPreview=($Action -eq 'Inspect' -or [bool]$Preview)
     $report=New-AegisReport $Action $isPreview
     $items=New-Object System.Collections.ArrayList; $warnings=New-Object System.Collections.ArrayList
-    $run=$null; $journal=$null; $publishJournal=$false
+    $run=$null; $journal=$null; $publishJournal=$false; $sharedPending=$false
     try {
         if (@('Inspect','Arrange','Return','Reflow','Undo') -notcontains $Action) { throw 'Invalid controller action.' }
         if ($Tier -lt 0 -or $Tier -gt 3 -or (-not [string]::IsNullOrEmpty($GroupId) -and $Tier -eq 0)) { throw 'GroupId requires Tier 1, 2, or 3.' }
@@ -1961,10 +2015,38 @@ function Invoke-AegisController {
         foreach ($rule in $rules) { $configuredIds[[string]$rule.Id]=$true;$configuredGroups[([string]$rule.Tier+'/'+$rule.GroupId)]=$true }
         if ($null -ne $RuleIds) { foreach ($selectedId in $RuleIds) { if (-not $configuredIds.ContainsKey([string]$selectedId)) { throw ('Unknown RuleId selector: '+$selectedId) } } }
         if (-not [string]::IsNullOrEmpty($GroupId) -and -not $configuredGroups.ContainsKey(([string]$Tier+'/'+$GroupId))) { throw 'Unknown tier/group selector.' }
-        $run=@{Timer=$timer;Options=$options;Observations=0;Mutations=0;TopologySignature=''}
+        $run=@{Timer=$timer;Options=$options;Observations=0;Mutations=0;TopologySignature='';SharedMovePath=$SharedMovePath}
+        if (-not [string]::IsNullOrEmpty($SharedMovePath)) {
+            $shared=Read-AegisSharedMove $SharedMovePath
+            $sharedPending=($null -ne $shared)
+            # Preserve the originating host's journal object when it still exists.
+            # If another host reconciled it, retire the local pending entry.
+            $local=New-Object Collections.ArrayList
+            foreach ($entry in $global:AegisPendingMoves) {
+                if ([string]::IsNullOrEmpty($entry.SharedId)) { [void]$local.Add($entry) }
+                elseif ($sharedPending -and $entry.SharedId -ceq $shared.SharedId) { $shared=$entry;[void]$local.Add($entry) }
+                else { $entry.Pending=$false;$entry.Unavailable=$true }
+            }
+            $global:AegisPendingMoves=$local.ToArray()
+            if ($sharedPending -and $Action -eq 'Inspect') {
+                $context=Invoke-AegisBoundedBackend $Backend 'Context' $null $null $run
+                if ($context.Complete -and $context.DesktopSafe) {
+                    $resolved=Resolve-AegisPendingMoves $Backend $run @($shared)
+                    foreach ($item in $resolved.Outcomes) { [void]$items.Add($item) }
+                    if ($resolved.Remaining.Count -eq 0) {
+                        [IO.File]::Delete($SharedMovePath)
+                        $sharedPending=$false
+                        $global:AegisPendingMoves=@($global:AegisPendingMoves | Where-Object { $_.SharedId -cne $shared.SharedId })
+                    }
+                }
+            }
+            if ($sharedPending) { $report.Status='BlockedPending';$report.Detail='A session move is unconfirmed. Use Inspect to reconcile it before any new move.';return $report }
+        }
         if ($Action -eq 'Return' -and $null -eq $layoutProfile) { $report.Status='NoProfile';$report.Detail='Arrange must establish a profile first.';return $report }
         if ($Action -eq 'Reflow' -and $null -eq $layoutProfile) { $report.Status='NoProfile';$report.Detail='Arrange must establish a profile first.';return $report }
-        foreach ($resolved in @(Resolve-AegisPendingMoves $Backend $run)) { [void]$items.Add($resolved) }
+        $resolution=Resolve-AegisPendingMoves $Backend $run $global:AegisPendingMoves
+        $global:AegisPendingMoves=$resolution.Remaining
+        foreach ($item in $resolution.Outcomes) { [void]$items.Add($item) }
         if (@($global:AegisPendingMoves).Count -gt 0) { $report.Status='BlockedPending';$report.Detail='An accepted asynchronous request is not yet confirmed. No new geometry request was sent.';return $report }
         if ($Action -eq 'Undo') {
             $undo=Get-AegisUndoSelection $global:AegisUndoState
@@ -2010,8 +2092,10 @@ function Invoke-AegisController {
                 if ($outsideScope.ContainsKey([string]$entry.Window.Id)) { continue }
                 if ($isPreview) { $entry=Copy-AegisData $entry }
                 if ($byId.ContainsKey([string]$entry.Window.Id) -and (Test-AegisIdentityEqual (Get-AegisIdentity $byId[[string]$entry.Window.Id]) (Get-AegisIdentity $entry.Window))) {
-                    $old=$entry.Window; $entry.Window=Copy-AegisData $byId[[string]$old.Id]
-                    foreach ($key in @('RuleId','SlotId','Tier','GroupId','SizeMode')) { $entry.Window[$key]=Get-AegisValue $old $key '' }
+                    $live=$byId[[string]$entry.Window.Id]
+                    foreach ($key in @('Left','Top','Width','Height','Monitor','MinMaxReady','MinWidth','MinHeight','MaxWidth','MaxHeight')) {
+                        $entry.Window[$key]=Copy-AegisData $live[$key]
+                    }
                 }
                 $plan=Get-AegisRect $entry.Before;$plan.Resize=$true;$plan.ZoneRect=$entry.BeforeMonitor;$plan.Status='Planned'
                 [void]$items.Add((Invoke-AegisWindowChange $entry $plan 'Undo' $Backend $run -Preview:$isPreview))
@@ -2196,6 +2280,7 @@ function Invoke-AegisController {
         if ($publishJournal -and $null -ne $journal) { $global:AegisUndoState=$journal }
         $report.Items=$items.ToArray();$report.Warnings=$warnings.ToArray();$report.DurationMs=[int]$timer.ElapsedMilliseconds
         $report.PendingCount=0;if ($null -ne $global:AegisPendingMoves) { $report.PendingCount=@($global:AegisPendingMoves).Count }
+        if ($sharedPending -and $report.PendingCount -eq 0) { $report.PendingCount=1 }
         if ($report.Status -eq 'BlockedPending') { $report.ExitCode=3 }
         $report.UndoAvailable=((Get-AegisUndoSelection $global:AegisUndoState).Status -eq 'Ready')
         if ($null -ne $global:AegisLayoutProfile) { $report.ProfileRevision=$global:AegisLayoutProfile.Revision }
@@ -2205,6 +2290,59 @@ function Invoke-AegisController {
 }
 
 # Explicit local data I/O. Configuration is never dot-sourced or evaluated.
+# BEGIN shared user path checks
+function Get-AegisLocalPath {
+    param([string]$Path)
+    if ([string]::IsNullOrEmpty($Path) -or $Path.Length -gt 1024 -or $Path -match '[\x00-\x1f"*?]' -or $Path.StartsWith('\\') -or $Path.StartsWith('//')) { throw 'Use a literal local filesystem path.' }
+    if ($Path -match ':' -and $Path -notmatch '\A[A-Za-z]:[\\/][^:]*\z') { throw 'Use a local absolute drive path, not a provider or stream path.' }
+    if (-not [IO.Path]::IsPathRooted($Path)) {
+        $location=Get-Location
+        if ($location.Provider.Name -ne 'FileSystem') { throw 'Relative paths require a filesystem working directory.' }
+        $Path=[IO.Path]::Combine($location.ProviderPath,$Path)
+    }
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT -and $Path -match '(?:^|[\/])(?!(?:\.|\.\.)(?:[\/]|$))[^\/]*[. ](?:[\/]|$)') {
+        throw 'Windows path components cannot end in a dot or space.'
+    }
+    $full=[IO.Path]::GetFullPath($Path)
+    if ($full.Length -gt [IO.Path]::GetPathRoot($full).Length) {
+        return $full.TrimEnd([char[]]@([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar))
+    }
+    return $full
+}
+
+function Assert-AegisPlainPath {
+    param([string]$Path)
+    $cursor=Get-AegisLocalPath $Path
+    while (-not [string]::IsNullOrEmpty($cursor)) {
+        try {
+            $attributes=[IO.File]::GetAttributes($cursor)
+            if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Symbolic links, junctions and reparse paths are not supported.' }
+        } catch [IO.FileNotFoundException] { } catch [IO.DirectoryNotFoundException] { }
+        $parent=[IO.Path]::GetDirectoryName($cursor)
+        if ([string]::Equals($cursor,$parent,[StringComparison]::OrdinalIgnoreCase)) { break }
+        $cursor=$parent
+    }
+}
+
+function Assert-AegisUserPath {
+    param([string]$PackageDirectory,[string]$Path)
+    $separators=[char[]]@([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar)
+    $package=(Get-AegisLocalPath $PackageDirectory).TrimEnd($separators)
+    $root=[IO.Path]::GetDirectoryName($package).TrimEnd($separators)+[IO.Path]::DirectorySeparatorChar
+    if ($Path.StartsWith($root,[StringComparison]::OrdinalIgnoreCase)) {
+        $sibling=$Path.Substring($root.Length).Split($separators)[0]
+        if ([string]::Equals($sibling,[IO.Path]::GetFileName($package),[StringComparison]::OrdinalIgnoreCase) -or
+            $sibling.EndsWith('.old',[StringComparison]::OrdinalIgnoreCase) -or
+            $sibling.StartsWith('.portakit',[StringComparison]::OrdinalIgnoreCase)) {
+            throw 'User data must be outside the Aegis package and PortaKit installer paths.'
+        }
+    }
+    Assert-AegisPlainPath $PackageDirectory
+    Assert-AegisPlainPath $Path
+}
+
+# END shared user path checks
+
 function Get-AegisDataPath {
     param([string]$Path,[bool]$MustExist=$true)
     if ([string]::IsNullOrEmpty($Path) -or $Path.Length -gt 1024 -or $Path.StartsWith('\\') -or $Path.StartsWith('//')) { throw 'Use an explicit local file path; network/device paths are not supported.' }
@@ -2301,9 +2439,12 @@ function Get-AegisXmlChildren {
 }
 
 function Save-AegisProfile {
-    param([hashtable]$LayoutProfile,[string]$Path)
+    param([hashtable]$LayoutProfile,[string]$Path,[switch]$OverwriteProfile)
     Test-AegisProfile $LayoutProfile
-    $full=Get-AegisDataPath $Path $false
+    $full=Get-AegisLocalPath $Path
+    if ([IO.Path]::GetExtension($full) -ine '.xml') { throw 'ProfilePath must have an .xml extension.' }
+    Assert-AegisUserPath $script:AegisPackageDirectory $full
+    [void](Get-AegisDataPath $full $false)
     $temporary=[IO.Path]::Combine([IO.Path]::GetDirectoryName($full),('.aegis-profile-'+[Guid]::NewGuid().ToString('N')+'.tmp'))
     $writer=$null;$stream=$null
     try {
@@ -2342,13 +2483,22 @@ function Save-AegisProfile {
         # Check our serialized data before an atomic replacement. Never delete
         # the previous good file as a fallback for a failed replacement.
         [void](Import-AegisProfile $temporary)
-        if ([IO.File]::Exists($full)) {
+        Assert-AegisUserPath $script:AegisPackageDirectory $full
+        if ($OverwriteProfile -and [IO.File]::Exists($full)) {
             # The PS2 method binder converts a null string argument to ''.
             # Reflection preserves the null backup-name accepted by File.Replace.
             $replaceMethod=[IO.File].GetMethod('Replace',[type[]]@([string],[string],[string]))
             [void]$replaceMethod.Invoke($null,[object[]]@($temporary,$full,$null))
         }
-        else { [IO.File]::Move($temporary,$full) }
+        else {
+            try { [IO.File]::Move($temporary,$full) }
+            catch [IO.IOException] {
+                if ([IO.File]::Exists($full) -or [IO.Directory]::Exists($full)) {
+                    throw 'Profile destination already exists. Authorize replacement or use another name.'
+                }
+                throw
+            }
+        }
     } finally {
         if ($null -ne $writer) { $writer.Close() }
         if ($null -ne $stream) { $stream.Close() }
@@ -2356,19 +2506,23 @@ function Save-AegisProfile {
     }
 }
 
-function Import-AegisProfile {
-    param([string]$Path)
-    $full=Get-AegisDataPath $Path $true
+function Read-AegisDataXml {
+    param([string]$Full)
     $reader=$null;$textReader=$null
     try {
         $settings=New-Object Xml.XmlReaderSettings
         $settings.ProhibitDtd=$true;$settings.XmlResolver=$null;$settings.IgnoreWhitespace=$true;$settings.IgnoreComments=$true
-        $content=Read-AegisBoundedDataText $full
+        $content=Read-AegisBoundedDataText $Full
         $textReader=New-Object IO.StringReader $content
         $reader=[Xml.XmlReader]::Create($textReader,$settings)
         $document=New-Object Xml.XmlDocument;$document.XmlResolver=$null;$document.Load($reader)
     } finally { if ($null -ne $reader) { $reader.Close() };if ($null -ne $textReader) { $textReader.Close() } }
-    $rootNode=$document.DocumentElement
+    return $document.DocumentElement
+}
+
+function Import-AegisProfile {
+    param([string]$Path)
+    $rootNode=Read-AegisDataXml (Get-AegisDataPath $Path $true)
     if ($null -eq $rootNode -or $rootNode.Name -cne 'AegisProfile' -or -not [string]::IsNullOrEmpty($rootNode.NamespaceURI)) { throw 'Invalid profile document root.' }
     $layoutProfile=Read-AegisXmlAttributes $rootNode @('SchemaVersion','Revision','CreatedUtc','TopologySignature','PolicyFingerprint') @('SchemaVersion','Revision')
     $sections=Get-AegisXmlChildren $rootNode @('Options','Rules','Slots','Zones')
@@ -2432,6 +2586,17 @@ function Show-AegisReport {
     if ($Report.ProfileRevision -eq 0 -and @($Report.Items | Where-Object {$_.Status -eq 'Planned'}).Count -eq 0) { Write-Host '설정 예: -ConfigPath .\Aegis.Processes.csv. 허용한 프로세스의 보이는 일반 창만 대상입니다.' }
 }
 
+function Get-AegisSharedMovePath {
+    # The Local mutex and this machine-wide file both use the Windows session.
+    # The file survives the last host exiting. Access failures stop geometry.
+    $root=[Environment]::GetFolderPath([Environment+SpecialFolder]::CommonApplicationData)
+    if ([string]::IsNullOrEmpty($root)) { throw 'Shared Aegis session storage is unavailable.' }
+    $process=[Diagnostics.Process]::GetCurrentProcess()
+    try { $directory=[IO.Path]::Combine($root,('PortaKit-Aegis-Session-'+$process.SessionId)) }
+    finally { $process.Dispose() }
+    return [IO.Path]::Combine($directory,'pending-move.xml')
+}
+
 function Invoke-AegisMain {
     param($Arguments,$BoundParameters,[string]$SourcePath)
     Set-StrictMode -Off
@@ -2448,11 +2613,12 @@ function Invoke-AegisMain {
     $mutex=$null;$ownsMutex=$false;$dpi=$null;$result=$null
     $totalTimer=[Diagnostics.Stopwatch]::StartNew()
     try {
+        if ($Arguments.OverwriteProfile -and $actionName -ne 'SaveProfile') { throw 'OverwriteProfile applies only to SaveProfile.' }
         if ($actionName -eq 'SaveProfile' -or $actionName -eq 'LoadProfile') {
             if ($Arguments.Preview) { throw 'Preview applies only to window actions.' }
             if ([string]::IsNullOrEmpty([string]$Arguments.ProfilePath)) { throw 'ProfilePath is required.' }
             if ($null -ne $global:AegisPendingMoves -and @($global:AegisPendingMoves).Count -gt 0) { throw 'Pending requests must resolve before a profile can be saved or loaded.' }
-            if ($actionName -eq 'SaveProfile') { Save-AegisProfile -LayoutProfile $global:AegisLayoutProfile -Path $Arguments.ProfilePath }
+            if ($actionName -eq 'SaveProfile') { Save-AegisProfile -LayoutProfile $global:AegisLayoutProfile -Path $Arguments.ProfilePath -OverwriteProfile:([bool]$Arguments.OverwriteProfile) }
             else { $global:AegisLayoutProfile=Import-AegisProfile -Path $Arguments.ProfilePath }
             $result=New-AegisReport $actionName $false;$result.Status='Complete';$result.ExitCode=0;$result.ProfileRevision=$global:AegisLayoutProfile.Revision
         } else {
@@ -2470,7 +2636,7 @@ function Invoke-AegisMain {
             try { $ownsMutex=$mutex.WaitOne(0,$false) } catch [Threading.AbandonedMutexException] { $ownsMutex=$true }
             if (-not $ownsMutex) { throw 'Another Aegis operation is active in this session.' }
             $dpi=Enter-AegisDpiContext
-            $result=Invoke-AegisController -Action $actionName -Options $effectiveOptions -Rules $effectiveRules -RuleIds $Arguments.RuleIds -Tier $Arguments.Tier -GroupId $Arguments.GroupId -KeepSize:([bool]$Arguments.KeepSize) -ReleaseAbsent:([bool]$Arguments.ReleaseAbsent) -Preview:([bool]$Arguments.Preview)
+            $result=Invoke-AegisController -Action $actionName -Options $effectiveOptions -Rules $effectiveRules -RuleIds $Arguments.RuleIds -Tier $Arguments.Tier -GroupId $Arguments.GroupId -KeepSize:([bool]$Arguments.KeepSize) -ReleaseAbsent:([bool]$Arguments.ReleaseAbsent) -Preview:([bool]$Arguments.Preview) -SharedMovePath (Get-AegisSharedMovePath)
             $result.DpiMode=$dpi.Mode
         }
     } catch {
@@ -2497,6 +2663,6 @@ function Invoke-AegisMain {
 }
 
 if ($Action -eq 'Library') { return }
-$aegisInvocation=@{Action=$Action;Options=$Options;Rules=$Rules;ConfigPath=$ConfigPath;ProfilePath=$ProfilePath;RuleIds=$RuleIds;Tier=$Tier;GroupId=$GroupId;KeepSize=[bool]$KeepSize;ReleaseAbsent=[bool]$ReleaseAbsent;Preview=[bool]$Preview;PassThru=[bool]$PassThru}
+$aegisInvocation=@{Action=$Action;Options=$Options;Rules=$Rules;ConfigPath=$ConfigPath;ProfilePath=$ProfilePath;OverwriteProfile=[bool]$OverwriteProfile;RuleIds=$RuleIds;Tier=$Tier;GroupId=$GroupId;KeepSize=[bool]$KeepSize;ReleaseAbsent=[bool]$ReleaseAbsent;Preview=[bool]$Preview;PassThru=[bool]$PassThru}
 Invoke-AegisMain -Arguments $aegisInvocation -BoundParameters $PSBoundParameters -SourcePath $MyInvocation.MyCommand.Path
 if ($ExitWithCode) { exit $global:AegisLastExitCode }

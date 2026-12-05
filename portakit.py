@@ -22,6 +22,10 @@ import zlib
 import xml.etree.ElementTree as ET
 
 
+INSTALLER_PREFIX = ".portakit"
+INSTALLER_BACKUP_SUFFIX = ".old"
+INSTALLER_STAGE_TEMPLATE = INSTALLER_PREFIX + "-stage-{}.tmp"
+
 DEFAULT_CATALOG = Path(__file__).with_name("catalog.json")
 MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
 # Guard against ZIP bombs independently of the compressed vendor-download cap.
@@ -86,7 +90,7 @@ def check_dest(value, field="dest", code="catalog"):
     if len(parts) != 1:
         raise PortakitError(code, f"{field}: expected a single path segment")
     name = parts[0]
-    if name.lower().startswith(".portakit") or name.lower().endswith(".old"):
+    if name.lower().startswith(INSTALLER_PREFIX) or name.lower().endswith(INSTALLER_BACKUP_SUFFIX):
         raise PortakitError(code, f"{field}: reserved name")
     return name
 
@@ -750,7 +754,7 @@ def rollback(dest, old, staged, moved_old):
 
 
 def dest_paths(root, name):
-    return safe_path(root, name, "dest", "state"), Path(root) / (name + ".old")
+    return safe_path(root, name, "dest", "state"), Path(root) / (name + INSTALLER_BACKUP_SUFFIX)
 
 
 def check_dest_kind(dest):
@@ -763,7 +767,7 @@ def deploy(tool, root, state, downloader, update_mode, recommended=False):
     name = tool["dest"]
     dest, old = dest_paths(root, name)
     dl = root / f".portakit-dl-{identifier}.tmp"
-    stage = root / f".portakit-stage-{identifier}.tmp"
+    stage = root / INSTALLER_STAGE_TEMPLATE.format(identifier)
     entry = dict(version=tool["version"], sha256=tool["sha256"].lower(), dest=name)
     moved_old = staged = False
     for temporary in (dl, stage):
@@ -888,7 +892,7 @@ def configure(tool, root, downloader=None, *, state=None):
     if not dest.is_dir():
         raise PortakitError("state", f"{identifier}: installed folder missing; update to repair")
     reject_links(dest)
-    stage = root / f".portakit-stage-{identifier}.tmp"
+    stage = root / INSTALLER_STAGE_TEMPLATE.format(identifier)
     check_links(stage)
     moved_old = staged = False
     try:
@@ -927,7 +931,7 @@ def remove(identifier, root, *, state=None):
     if identifier not in state:
         raise PortakitError("state", f"{identifier}: not installed")
     name = check_dest(state[identifier]["dest"], "dest", "state")
-    dest, old = root / name, root / (name + ".old")  # no link check: a link dest is unlinked
+    dest, old = root / name, root / (name + INSTALLER_BACKUP_SUFFIX)  # no link check: a link dest is unlinked
     try:
         if os.path.lexists(dest):
             if not is_reparse(dest) and not dest.is_dir():

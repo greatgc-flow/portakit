@@ -721,6 +721,21 @@ class SwapTests(fixtures.InstallWorkspace):
         self.assertEqual((old / "demo.exe").read_bytes(), b"1")
         self.assertEqual(self.state_bytes(), previous)
 
+    def test_second_promotion_is_rejected_before_touching_the_install(self):
+        dest = self.root / "demo"
+        old = self.root / pk.backup_name("demo")
+        stage = self.root / pk.INSTALLER_STAGE_TEMPLATE.format("demo")
+        stage.mkdir()
+        with pk.staged_commit(self.root, stage, dest, old, "demo") as promote:
+            promote({})
+            stage.mkdir()
+            with mock.patch.object(pk, "rename") as rename:
+                with self.assertRaisesRegex(pk.PortakitError, "promotes only once"):
+                    promote({})
+            rename.assert_not_called()
+        self.assertTrue(dest.is_dir())
+        self.assertFalse(old.exists())
+
     def test_install_stage_promotion_failure_leaves_no_receipt_or_destination(self):
         tool, download = self.package()
         self.write_catalog([tool])

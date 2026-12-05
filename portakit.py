@@ -900,10 +900,13 @@ def recover_backup(dest, old, both_exist):
 @contextmanager
 def staged_commit(root, stage, dest, old, identifier):
     """Promote a prepared stage and commit its receipt before deleting the backup."""
-    moved_old = committed = False
+    moved_old = committed = promoted = False
 
     def promote(state, *, require_dest=False):
-        nonlocal moved_old, committed
+        nonlocal moved_old, committed, promoted
+        if promoted:
+            raise PortakitError("state", "internal: a staged transaction promotes only once")
+        promoted = True
         staged = False
         try:
             if require_dest or os.path.lexists(dest):

@@ -122,7 +122,7 @@ def emit(report, output=None):
 def run(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--kit", required=True, help="saved and validated personal kit JSON")
-    parser.add_argument("--root", default="portable", help="managed install root")
+    parser.add_argument("--root", default=kit.core.DEFAULT_ROOT, help="managed install root")
     parser.add_argument("--archive-dir", help="optional original vendor archive directory")
     parser.add_argument("--skip-pending", action="store_true",
                         help="inspect approved subset, never approve pending tools/plugins")

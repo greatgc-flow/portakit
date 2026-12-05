@@ -29,7 +29,7 @@ class CoreArchiveTests(fixtures.InstallWorkspace):
         self.assertTrue(result["ok"])
         self.assertEqual((self.root / "demo/demo.exe").read_bytes(), b"offline")
         self.assertTrue(incoming.exists())
-        self.assertFalse(list(self.root.glob(".portakit-*.tmp")))
+        self.assertFalse(list(self.root.glob(CORE.INSTALLER_TEMP_GLOB)))
 
     def test_offline_exe_install_and_no_http(self):
         incoming = self.base / "vendor.exe"
@@ -50,7 +50,7 @@ class CoreArchiveTests(fixtures.InstallWorkspace):
         self.assertEqual((code, result["error"]["code"]), (3, "fetch"))
         self.assertIn("SHA256 mismatch", result["error"]["message"])
         self.assertFalse((self.root / "demo").exists())
-        self.assertFalse((self.root / ".portakit-state.json").exists())
+        self.assertFalse((self.root / CORE.STATE_NAME).exists())
 
     def test_offline_missing_file_refuses_before_install(self):
         self.write_catalog([fixtures.entry()])

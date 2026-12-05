@@ -24,16 +24,51 @@ import xml.etree.ElementTree as ET
 
 INSTALLER_PREFIX = ".portakit"
 INSTALLER_BACKUP_SUFFIX = ".old"
-INSTALLER_STAGE_TEMPLATE = INSTALLER_PREFIX + "-stage-{}.tmp"
+INSTALLER_TEMP_PREFIX = INSTALLER_PREFIX + "-"
+INSTALLER_TEMP_SUFFIX = ".tmp"
+INSTALLER_TEMP_GLOB = INSTALLER_TEMP_PREFIX + "*" + INSTALLER_TEMP_SUFFIX
+INSTALLER_STAGE_PREFIX = INSTALLER_TEMP_PREFIX + "stage-"
+INSTALLER_STAGE_TEMPLATE = INSTALLER_STAGE_PREFIX + "{}" + INSTALLER_TEMP_SUFFIX
+STATE_STEM = INSTALLER_TEMP_PREFIX + "state"
+STATE_NAME = STATE_STEM + ".json"
+ROOT_LOCK_NAME = INSTALLER_TEMP_PREFIX + "lock"
+TOOLSET_LOCK_NAME = INSTALLER_TEMP_PREFIX + "toolset-lock"
+PLUGIN_STATE_NAME = INSTALLER_TEMP_PREFIX + "plugin-state.json"
+PLUGIN_STAGE_PREFIX = INSTALLER_TEMP_PREFIX + "plugin-stage-"
+PLUGIN_ARCHIVE_PREFIX = INSTALLER_TEMP_PREFIX + "plugin-archive-"
+EVIDENCE_DIR = INSTALLER_TEMP_PREFIX + "evidence"
+DEFAULT_ROOT = "portable"
+CATALOG_NAME = "catalog.json"
 
-DEFAULT_CATALOG = Path(__file__).with_name("catalog.json")
+DEFAULT_CATALOG = Path(__file__).with_name(CATALOG_NAME)
 MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
+DOWNLOAD_TIMEOUT_SECONDS = 60
+MAX_RECOMMENDED_PLUGINS = 8
+MAX_RECOMMENDED_BUNDLED_PLUGINS = 20
 # Guard against ZIP bombs independently of the compressed vendor-download cap.
 # Review these limits when admitting unusually large new official packages.
 MAX_ZIP_MEMBERS = 4096
 MAX_ZIP_EXPANDED_BYTES = 512 * 1024 * 1024
+# The trusted SFX extractor has tighter limits than standard ZIP.
+MAX_SFX_LISTING_CHARS = 1024 * 1024
+MAX_SFX_MEMBERS = 512
+MAX_SFX_EXPANDED_BYTES = 64 * 1024 * 1024
+SFX_LIST_TIMEOUT_SECONDS = 30
+SFX_EXTRACT_TIMEOUT_SECONDS = 60
 EXIT_CODES = dict(ok=0, usage=1, catalog=2, fetch=3, archive=4, state=5, busy=6)
 DEVICE_NAME = re.compile(r"(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?")
+
+
+def backup_name(dest):
+    return dest + INSTALLER_BACKUP_SUFFIX
+
+
+def download_name(identifier):
+    return INSTALLER_TEMP_PREFIX + "dl-" + identifier + INSTALLER_TEMP_SUFFIX
+
+
+def state_temp_name(nonce):
+    return STATE_STEM + "." + nonce + INSTALLER_TEMP_SUFFIX
 
 
 class PortakitError(Exception):
@@ -103,11 +138,13 @@ def validate_recommended(config):
     if config.get("settings") not in ("notepad++-dev", "winmerge-dev"):
         raise PortakitError("catalog", "recommended.settings: unknown profile")
     plugins = config.get("plugins")
-    if not isinstance(plugins, list) or len(plugins) > 8:
-        raise PortakitError("catalog", "recommended.plugins: expected at most 8 plugins")
+    if not isinstance(plugins, list) or len(plugins) > MAX_RECOMMENDED_PLUGINS:
+        raise PortakitError("catalog",
+                            f"recommended.plugins: expected at most {MAX_RECOMMENDED_PLUGINS} plugins")
     bundled = config.get("bundledPlugins", [])
-    if not isinstance(bundled, list) or len(bundled) > 20:
-        raise PortakitError("catalog", "recommended.bundledPlugins: expected at most 20 filenames")
+    if not isinstance(bundled, list) or len(bundled) > MAX_RECOMMENDED_BUNDLED_PLUGINS:
+        raise PortakitError("catalog", "recommended.bundledPlugins: expected at most "
+                            f"{MAX_RECOMMENDED_BUNDLED_PLUGINS} filenames")
     if bundled and config["settings"] != "winmerge-dev":
         raise PortakitError("catalog", "recommended.bundledPlugins: WinMerge-only")
     seen = set()
@@ -243,7 +280,7 @@ def check_download_size(size):
 def download(url, destination):
     check_links(destination)
     try:
-        response = urllib.request.urlopen(url, timeout=60)
+        response = urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_SECONDS)
     except OSError as exc:
         raise urllib.error.URLError(exc) from exc
     with response:
@@ -290,7 +327,7 @@ def parse_sfx_listing(output, destination):
     This is intentionally NOT a general-purpose 7z extractor. The official,
     pinned Windows 7-Zip SFX archive uses a known, bounded listing grammar.
     """
-    if not isinstance(output, str) or len(output) > 1024 * 1024:
+    if not isinstance(output, str) or len(output) > MAX_SFX_LISTING_CHARS:
         raise PortakitError("archive", "sfx7z: missing or oversize listing")
     header = re.search(r"(?m)^-{10,}\r?$", output)
     if not header or "Type = 7z" not in output[:header.start()]:
@@ -323,7 +360,7 @@ def parse_sfx_listing(output, destination):
         if directory and size != 0:
             raise PortakitError("archive", "sfx7z: directory has file content")
         total += size
-        if total > 64 * 1024 * 1024 or len(entries) >= 512:
+        if total > MAX_SFX_EXPANDED_BYTES or len(entries) >= MAX_SFX_MEMBERS:
             raise PortakitError("archive", "sfx7z: expanded size/member limit")
         entries[key] = (normalized, size, directory)
     if not entries:
@@ -376,14 +413,14 @@ def extract_sfx7z(archive, destination, *, runner=subprocess.run):
     try:
         info = runner([str(unpacker), "l", "-slt", str(archive)],
                       capture_output=True, text=True, encoding="utf-8",
-                      errors="replace", timeout=30, check=False)
+                      errors="replace", timeout=SFX_LIST_TIMEOUT_SECONDS, check=False)
         if info.returncode:
             raise PortakitError("archive", "sfx7z: vendor archive listing failed")
         expected = parse_sfx_listing(info.stdout, destination)
         extraction = runner([str(unpacker), "x", "-y", "-bd",
                              "-o" + str(destination), str(archive)],
                             capture_output=True, text=True, encoding="utf-8",
-                            errors="replace", timeout=60, check=False)
+                            errors="replace", timeout=SFX_EXTRACT_TIMEOUT_SECONDS, check=False)
         if extraction.returncode:
             raise PortakitError("archive", "sfx7z: vendor archive extraction failed")
         # 7zr lists archive FILE entries but materializes intermediate
@@ -499,7 +536,7 @@ def extract(artifact, tool, destination):
 
 
 def read_state(root):
-    path = Path(root) / ".portakit-state.json"
+    path = Path(root) / STATE_NAME
     check_links(path)
     if not path.exists():
         return {}
@@ -524,8 +561,8 @@ def read_state(root):
 
 
 def write_state(root, state):
-    target = Path(root) / ".portakit-state.json"
-    temporary = target.with_name(f".portakit-state.{uuid.uuid4().hex}.tmp")
+    target = Path(root) / STATE_NAME
+    temporary = target.with_name(state_temp_name(uuid.uuid4().hex))
     check_links(target)
     check_links(temporary)
     try:
@@ -719,7 +756,7 @@ def stage_recommended(tool, stage, root, downloader, *, existing=False):
                                     "refusing to overwrite an existing plugin folder")
             raise PortakitError("state", f"recommended.plugins.dest: {destination} exists")
         changed = True
-        archive = root / f".portakit-dl-{tool['id']}-rec-{index}.tmp"
+        archive = root / download_name(f"{tool['id']}-rec-{index}")
         try:
             fetch_archive(plugin, archive, downloader)
             extract(archive, dict(id=plugin["id"], artifact="zip"), destination)
@@ -754,7 +791,7 @@ def rollback(dest, old, staged, moved_old):
 
 
 def dest_paths(root, name):
-    return safe_path(root, name, "dest", "state"), Path(root) / (name + INSTALLER_BACKUP_SUFFIX)
+    return safe_path(root, name, "dest", "state"), Path(root) / backup_name(name)
 
 
 def check_dest_kind(dest):
@@ -766,7 +803,7 @@ def deploy(tool, root, state, downloader, update_mode, recommended=False):
     identifier = tool["id"]
     name = tool["dest"]
     dest, old = dest_paths(root, name)
-    dl = root / f".portakit-dl-{identifier}.tmp"
+    dl = root / download_name(identifier)
     stage = root / INSTALLER_STAGE_TEMPLATE.format(identifier)
     entry = dict(version=tool["version"], sha256=tool["sha256"].lower(), dest=name)
     moved_old = staged = False
@@ -931,7 +968,7 @@ def remove(identifier, root, *, state=None):
     if identifier not in state:
         raise PortakitError("state", f"{identifier}: not installed")
     name = check_dest(state[identifier]["dest"], "dest", "state")
-    dest, old = root / name, root / (name + INSTALLER_BACKUP_SUFFIX)  # no link check: a link dest is unlinked
+    dest, old = root / name, root / backup_name(name)  # no link check: a link dest is unlinked
     try:
         if os.path.lexists(dest):
             if not is_reparse(dest) and not dest.is_dir():
@@ -952,10 +989,10 @@ def remove(identifier, root, *, state=None):
 
 
 class RootLock:
-    """Byte-0 lock on ROOT\\.portakit-lock; Windows releases it if the process dies."""
+    """Byte-0 root lock. Windows releases it if the process dies."""
 
     def __init__(self, root):
-        self.path = Path(root) / ".portakit-lock"
+        self.path = Path(root) / ROOT_LOCK_NAME
         self.fd = None
 
     def __enter__(self):
@@ -982,7 +1019,8 @@ def cleanup_temps(root):
     check_links(root)
     with os.scandir(root) as entries:
         names = [entry.path for entry in entries
-                 if entry.name.startswith(".portakit-") and entry.name.endswith(".tmp")]
+                 if entry.name.startswith(INSTALLER_TEMP_PREFIX)
+                 and entry.name.endswith(INSTALLER_TEMP_SUFFIX)]
     for path in names:
         remove_tree(path)
 
@@ -1053,10 +1091,10 @@ def execute(args, downloader):
 def check_evidence_location(log_file, root, command):
     """Keep opt-in evidence outside directories a managed operation may delete.
 
-    Core install/update/remove can clear ROOT/.portakit-*.tmp, promote/remove
-    a tool destination, and delete its .old backup. A user-selected log inside
+    Core install/update/remove can clear installer temps, promote/remove
+    a tool destination, and delete its backup. A user-selected log inside
     one of those locations could disappear after being successfully written.
-    Allow any outside-ROOT path, or ROOT/.portakit-evidence/ (reserved against
+    Allow any outside-ROOT path, or the evidence directory (reserved against
     catalog destinations). 'list' never touches managed directories.
     This path check is a preflight guard, not a filesystem race-proof lock.
     """
@@ -1072,11 +1110,11 @@ def check_evidence_location(log_file, root, command):
     if relative == os.pardir or relative.startswith(os.pardir + os.sep):
         return
     parts = Path(relative).parts
-    if len(parts) >= 2 and parts[0].lower() == ".portakit-evidence":
+    if len(parts) >= 2 and parts[0].lower() == EVIDENCE_DIR:
         return
     raise PortakitError(
         "usage",
-        "--log-file within --root must be under .portakit-evidence; "
+        f"--log-file within --root must be under {EVIDENCE_DIR}; "
         "otherwise use a file outside --root")
 
 
@@ -1128,8 +1166,8 @@ def main(argv=None, downloader=None):
                             help="emit one JSON result envelope (help stays human text)")
         parser.add_argument("--log-file", type=Path, metavar="FILE",
                             help="optional new-only local console transcript (stdout and stderr)")
-        parser.add_argument("--root", type=Path, default=Path("portable"), metavar="DIR",
-                            help="install root (default: portable in the current directory)")
+        parser.add_argument("--root", type=Path, default=Path(DEFAULT_ROOT), metavar="DIR",
+                            help=f"install root (default: {DEFAULT_ROOT} in the current directory)")
         parser.add_argument("command", choices=("list", "install", "update", "configure", "remove"),
                             help="operation to perform (see Commands below)")
         parser.add_argument("id", nargs="?", metavar="ID",
@@ -1159,7 +1197,7 @@ def main(argv=None, downloader=None):
                                 "offline plugin assets cannot be implicitly downloaded")
         data = execute(args, downloader)
         result = dict(ok=True, command=command, data=data, error=None)
-        code = 0
+        code = EXIT_CODES["ok"]
     except Exception as exc:
         name = (exc.code if isinstance(exc, PortakitError) else
                 "fetch" if isinstance(exc, http.client.HTTPException) else "state")

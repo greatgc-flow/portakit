@@ -240,7 +240,7 @@ class PickerTests(unittest.TestCase):
         with contextlib.chdir(self.temp):
             expected = '"{}" plan --kit "{}" --root "{}"'.format(
                 REPO / "scripts" / "MyToolkit.cmd",
-                Path(self.temp) / relative, Path(self.temp) / "portable")
+                Path(self.temp) / relative, Path(self.temp) / picker.kit.core.DEFAULT_ROOT)
             self.assertEqual(picker.saved_kit_plan_command(relative), expected)
             self.assertEqual(picker.saved_kit_plan_command(relative), expected)
             self.assertFalse((Path(self.temp) / relative).exists())
@@ -262,7 +262,7 @@ class PickerTests(unittest.TestCase):
         self.assertEqual(
             hint, '"{}" plan --kit "{}" --root "{}"'.format(
                 REPO / "scripts" / "MyToolkit.cmd", destination,
-                Path(self.temp) / "portable"))
+                Path(self.temp) / picker.kit.core.DEFAULT_ROOT))
         self.assertTrue(destination.is_file())
         self.assertIn("CREATED:", output.getvalue())
         self.assertEqual(output.getvalue(),
@@ -283,13 +283,13 @@ class PickerTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.model.save("my-kit", kit_path)
             hint = picker.saved_kit_plan_command(kit_path)
-            intended_root = gui_home / "portable"
+            intended_root = gui_home / picker.kit.core.DEFAULT_ROOT
         with contextlib.chdir(foreign_shell):
             saved = picker.kit.read_kit(
                 kit_path, self.model.pins, self.model.known)
             # Existing CLI defaults to the *current shell* CWD, so without
             # --root the same kit would inspect a different managed tree.
-            implicit = picker.kit.create_plan(saved, "portable")
+            implicit = picker.kit.create_plan(saved, picker.kit.core.DEFAULT_ROOT)
             explicit = picker.kit.create_plan(saved, intended_root)
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
@@ -304,7 +304,7 @@ class PickerTests(unittest.TestCase):
             hint, '"{}" plan --kit "{}" --root "{}"'.format(
                 REPO / "scripts" / "MyToolkit.cmd", kit_path, intended_root))
         self.assertFalse(intended_root.exists())
-        self.assertFalse((foreign_shell / "portable").exists())
+        self.assertFalse((foreign_shell / picker.kit.core.DEFAULT_ROOT).exists())
 
     def test_saved_plan_hint_uses_explicit_inspected_root_from_foreign_cwd(self):
         """A user-selected readiness root must survive a later shell CWD."""
@@ -320,7 +320,7 @@ class PickerTests(unittest.TestCase):
             self.assertEqual(
                 hint, '"{}" plan --kit "{}" --root "{}"'.format(
                     REPO / "scripts" / "MyToolkit.cmd", kit_path, custom))
-            self.assertNotIn(str(foreign / "portable"), hint)
+            self.assertNotIn(str(foreign / picker.kit.core.DEFAULT_ROOT), hint)
         self.assertFalse(custom.exists())
 
     def test_readiness_root_ui_is_shared_with_post_save_plan_hint(self):
@@ -328,7 +328,7 @@ class PickerTests(unittest.TestCase):
         source = (REPO / "scripts" / "toolkit_picker.py").read_text("utf-8")
         self.assertEqual(source.count("inspect_root = tk.StringVar("), 1)
         self.assertIn(
-            'inspect_root = tk.StringVar(value=str(Path.cwd() / "portable"))',
+            'inspect_root = tk.StringVar(value=str(Path.cwd() / kit.core.DEFAULT_ROOT))',
             source)
         self.assertIn("ttk.Entry(line, textvariable=inspect_root)", source)
         self.assertIn(

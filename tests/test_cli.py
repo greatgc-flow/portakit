@@ -164,7 +164,7 @@ class EnvelopeTests(fixtures.Workspace):
 
     def test_mutating_command_refuses_log_in_cleaned_temp_directory(self):
         self.write_catalog([entry()])
-        temporary = self.root / ".portakit-stage-demo.tmp"
+        temporary = self.root / pk.INSTALLER_STAGE_TEMPLATE.format("demo")
         temporary.mkdir(parents=True)
         log = temporary / "test.log"
         with mock.patch.object(pk, "execute",
@@ -174,7 +174,7 @@ class EnvelopeTests(fixtures.Workspace):
         self.assertEqual((code, result["error"]["code"]), (1, "usage"))
         self.assertFalse(log.exists())
         self.assertTrue(temporary.exists())
-        self.assertFalse((self.root / ".portakit-state.json").exists())
+        self.assertFalse((self.root / pk.STATE_NAME).exists())
 
     def test_read_only_list_allows_user_log_under_other_root_dir(self):
         self.write_catalog([entry()])
@@ -209,7 +209,7 @@ class InstallTests(fixtures.InstallWorkspace):
         self.write_catalog([tool])
         self.assertEqual(self.call("install", "demo", downloader=download)[0], 0)
         receipt = self.state_bytes()
-        for folder in ("demo", "demo.old", "unrelated"):
+        for folder in ("demo", pk.backup_name("demo"), "unrelated"):
             with self.subTest(folder=folder):
                 destination = self.root / folder
                 destination.mkdir(exist_ok=True)
@@ -220,7 +220,7 @@ class InstallTests(fixtures.InstallWorkspace):
                                              "remove", "demo")
                 self.assertEqual(code, 1)
                 self.assertEqual(result["error"]["code"], "usage")
-                self.assertIn(".portakit-evidence", result["error"]["message"])
+                self.assertIn(pk.EVIDENCE_DIR, result["error"]["message"])
                 self.assertFalse(log.exists())
         self.assertEqual(self.state_bytes(), receipt)
         self.assertTrue((self.root / "demo" / "demo.exe").is_file())
@@ -229,7 +229,7 @@ class InstallTests(fixtures.InstallWorkspace):
         tool, download = self.package()
         self.write_catalog([tool])
         self.assertEqual(self.call("install", "demo", downloader=download)[0], 0)
-        evidence_dir = self.root / ".portakit-evidence"
+        evidence_dir = self.root / pk.EVIDENCE_DIR
         evidence_dir.mkdir()
         log = evidence_dir / "remove.log"
         code, out, err = self.run_main("--log-file", str(log), "remove", "demo")
@@ -282,26 +282,26 @@ class CliContractTests(fixtures.InstallWorkspace):
 
     def test_unknown_install_id_is_usage_and_changes_nothing(self):
         self.write_catalog([entry()])
-        (self.root / "ghost.old").mkdir()
+        (self.root / pk.backup_name("ghost")).mkdir()
         code, result = self.call("install", "ghost")
         self.assertEqual((code, result["error"]["code"]), (1, "usage"))
-        self.assertTrue((self.root / "ghost.old").exists())
-        self.assertFalse((self.root / ".portakit-state.json").exists())
+        self.assertTrue((self.root / pk.backup_name("ghost")).exists())
+        self.assertFalse((self.root / pk.STATE_NAME).exists())
 
     def test_update_of_uninstalled_id_with_stray_old_changes_nothing(self):
         self.write_catalog([entry()])
-        (self.root / "demo.old").mkdir()
+        (self.root / pk.backup_name("demo")).mkdir()
         download = mock.Mock(side_effect=AssertionError("download"))
         code, result = self.call("update", "demo", downloader=download)
         self.assertEqual((code, result["error"]["code"]), (5, "state"))
         self.assertIn("not installed", result["error"]["message"])
-        self.assertTrue((self.root / "demo.old").exists())
+        self.assertTrue((self.root / pk.backup_name("demo")).exists())
         self.assertFalse((self.root / "demo").exists())
 
     def test_update_of_id_missing_from_catalog_is_not_in_catalog(self):
         previous = self.installed()
         self.write_catalog([entry(id="other", dest="other")])
-        (self.root / "demo").rename(self.root / "demo.old")
+        (self.root / "demo").rename(self.root / pk.backup_name("demo"))
         code, result = self.call("update", "demo")
         self.assertEqual((code, result["error"]["code"]), (5, "state"))
         self.assertIn("not in catalog", result["error"]["message"])
@@ -349,7 +349,7 @@ class ReadmeTests(unittest.TestCase):
                 self.assertRegex(self.text, pattern)
 
     def test_documents_recovery_and_update_rules(self):
-        for needle in ("dest.old", "both exist", "remove", "sha256", "-h", "data"):
+        for needle in (pk.backup_name("dest"), "both exist", "remove", "sha256", "-h", "data"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, self.text)
 
@@ -364,7 +364,7 @@ class LocalFilesystemClassificationTests(fixtures.InstallWorkspace):
                     code, result = self.call(*command)
                     self.assertEqual((code, result["error"]["code"]), (5, "state"))
                     self.assertIn(str(error), result["error"]["message"])
-        self.assertFalse((self.root / ".portakit-lock").exists())
+        self.assertFalse((self.root / pk.ROOT_LOCK_NAME).exists())
 
 
 class SpecDriftTests(unittest.TestCase):

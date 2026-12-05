@@ -308,7 +308,7 @@ def saved_kit_plan_command(path, install_root=None):
     """
     launcher = HERE / "scripts" / "MyToolkit.cmd"
     managed = (Path(install_root) if install_root is not None
-               else Path.cwd() / "portable")
+               else Path.cwd() / kit.core.DEFAULT_ROOT)
     return '"{}" plan --kit "{}" --root "{}"'.format(
         launcher, Path(path).absolute(), managed.absolute())
 
@@ -438,7 +438,7 @@ def launch():
     output = tk.StringVar(value=str(Path.cwd() / "MyPortableKit.json"))
     # One explicit managed-root choice is shared by read-only inspection and
     # the saved CLI plan hint; it never authorizes a GUI install.
-    inspect_root = tk.StringVar(value=str(Path.cwd() / "portable"))
+    inspect_root = tk.StringVar(value=str(Path.cwd() / kit.core.DEFAULT_ROOT))
     summary_text = tk.StringVar()
     plugin_choice = tk.StringVar(value="compareplus")
     plugin_selected_text = tk.StringVar(value="")

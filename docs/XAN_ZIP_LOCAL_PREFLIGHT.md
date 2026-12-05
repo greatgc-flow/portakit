@@ -1,4 +1,4 @@
-# xan 0.61.0 — local original ZIP preflight
+# xan — local original ZIP preflight
 
 **RESEARCH_ONLY / no admission / never downloads or executes software.**
 
@@ -9,13 +9,13 @@ This one-purpose optional read-only helper checks **a locally provided vendor-or
 Only after obtaining the official asset through an authorized method, preserving its **original filename**, run:
 
 ~~~cmd
-python -I scripts/xan_zip_preflight.py --original D:\ApprovedVendorArchives\xan-x86_64-pc-windows-msvc.zip
+python -I scripts/xan_zip_preflight.py --original D:\ApprovedVendorArchives\YOUR_ORIGINAL.zip
 ~~~
 
 Optional **read-only local executable identity cross-check**, without executing it:
 
 ~~~cmd
-python -I scripts/xan_zip_preflight.py --original D:\ApprovedVendorArchives\xan-x86_64-pc-windows-msvc.zip --exe D:\ApprovedTools\xan\xan.exe
+python -I scripts/xan_zip_preflight.py --original D:\ApprovedVendorArchives\YOUR_ORIGINAL.zip --exe D:\ApprovedTools\xan\xan.exe
 ~~~
 
 This computes the SHA-256 of `xan.exe` while reading its ZIP member to EOF,
@@ -29,7 +29,7 @@ source-only ZIP result.
 Optional separately approved **NEW** evidence JSON and byte-identical console log:
 
 ~~~cmd
-python -I scripts/xan_zip_preflight.py --original D:\ApprovedVendorArchives\xan-x86_64-pc-windows-msvc.zip --out D:\LocalEvidence\xan-source-001.json
+python -I scripts/xan_zip_preflight.py --original D:\ApprovedVendorArchives\YOUR_ORIGINAL.zip --out D:\LocalEvidence\xan-source-001.json
 ~~~
 
 - No output flag: **no writes**, only console output; no extraction, vendor execution, installation, download, PATH/registry changes or network access.
@@ -38,9 +38,15 @@ python -I scripts/xan_zip_preflight.py --original D:\ApprovedVendorArchives\xan-
 
 ## What this inspects
 
-- Official release API snapshot for **xan 0.61.0** Windows x64 MSVC ZIP (xan-x86_64-pc-windows-msvc.zip): expected **6,473,075 compressed bytes** and SHA-256 **5f7bef4dcffbfb3a3a937ac180ed76cdf966cb13647251beffddb84d01c1ae54**. The original size, filename and full SHA must match before the ZIP is opened.
+<!-- policy:xan-release -->
+| Release | Selected asset | Compressed bytes | SHA-256 from release metadata |
+| --- | --- | ---: | --- |
+| xan 0.61.0 | `xan-x86_64-pc-windows-msvc.zip` | 6,473,075 | `5f7bef4dcffbfb3a3a937ac180ed76cdf966cb13647251beffddb84d01c1ae54` |
+<!-- /policy:xan-release -->
+
+- The original size, filename and full SHA must match before the ZIP is opened.
 - Re-read the **same unbuffered open file handle** after inspection and reject changed digest/size. If provided, compare the local file's SHA/size to the streamed ZIP member hash **before** the final source check.
-- ZIP members limited by existing core archive settings to **4,096 members** and **512 MiB total declared expanded data**; member depth maximum 32, normal ZIP STORED/DEFLATED only.
+- ZIP members use the [existing core archive bounds](SPEC.md#archive-bounds). Member depth is limited separately. The supported ZIP methods are STORED and DEFLATED.
 - Normalize and reject unsafe Windows relative paths including parent traversal, absolute/drive/ADS, empty segments, Windows reserved names, trailing dot/space, backslash separators, duplicate/case-colliding names and file-as-parent conflicts.
 - Reject encryption, reparse/symlink/special file modes, zero-byte xan.exe files, zero data files, and multiple/absent xan.exe targets.
 - **Stream every regular member to EOF without extracting**. Verify ZIP CRC and declared expanded size on the data read, bounded by those archive limits.

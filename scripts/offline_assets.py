@@ -171,7 +171,7 @@ def run(argv=None):
         if args.command == "export":
             create_manifest_file(data, args.out, args.log_file)
             return 0
-        evidence = (args.log_file or str(Path.cwd() / ".portakit-evidence" /
+        evidence = (args.log_file or str(Path.cwd() / kit.core.EVIDENCE_DIR /
                      ("assets-" + datetime.now().strftime("%Y%m%d-%H%M%S") +
                       "-" + uuid.uuid4().hex[:8] + ".log")))
         return 0 if verify_archives(data, args.archive_dir, evidence) else 1

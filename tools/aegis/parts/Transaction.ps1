@@ -75,9 +75,9 @@ function Wait-AegisObservation {
 function Write-AegisSharedMove {
     param([string]$Path,$Entry)
     $parent=[IO.Path]::GetDirectoryName($Path)
-    Assert-AegisPlainPath $Path
+    Assert-AegisSharedMovePlainPath $Path
     [void][IO.Directory]::CreateDirectory($parent)
-    Assert-AegisPlainPath $Path
+    Assert-AegisSharedMovePlainPath $Path
 
     $document=New-Object Xml.XmlDocument
     $root=$document.AppendChild($document.CreateElement('PendingMove'))
@@ -102,7 +102,7 @@ function Write-AegisSharedMove {
             if ([Environment]::Version.Major -ge 4) { $stream.Flush($true) }
             else { $stream.Flush() }
         } finally { $stream.Dispose() }
-        Assert-AegisPlainPath $Path
+        Assert-AegisSharedMovePlainPath $Path
         # Publish the complete record before dispatch.
         [IO.File]::Move($temporary,$Path)
     } finally { if ($created) { [IO.File]::Delete($temporary) } }
@@ -110,7 +110,7 @@ function Write-AegisSharedMove {
 
 function Read-AegisSharedMove {
     param([string]$Path)
-    Assert-AegisPlainPath $Path
+    Assert-AegisSharedMovePlainPath $Path
     try { $root=Read-AegisDataXml $Path }
     catch [IO.FileNotFoundException] { return $null }
     catch [IO.DirectoryNotFoundException] { return $null }
@@ -232,7 +232,10 @@ function Invoke-AegisWindowChange {
         $outcome.Reason=$_.Exception.Message
         if ($issued -or $Run.LastDispatchStarted) { $Entry.Pending=$true; $outcome.Status='Uncertain' } else { $outcome.Status='Deferred' }
     }
-    if ($saved -and -not $Entry.Pending) { [IO.File]::Delete($Run.SharedMovePath) }
+    if ($saved -and -not $Entry.Pending) {
+        Assert-AegisSharedMovePlainPath $Run.SharedMovePath
+        [IO.File]::Delete($Run.SharedMovePath)
+    }
     if ($Entry.Pending -and -not $Entry.Unavailable) { $global:AegisPendingMoves=@($global:AegisPendingMoves)+@($Entry) }
     return $outcome
 }
@@ -334,7 +337,7 @@ function Invoke-AegisController {
                     foreach ($item in $resolved.Outcomes) { [void]$items.Add($item) }
                     if ($resolved.Remaining.Count -eq 0) {
                         try {
-                            Assert-AegisPlainPath $SharedMovePath
+                            Assert-AegisSharedMovePlainPath $SharedMovePath
                             [IO.File]::Delete($SharedMovePath)
                         } catch {
                             $moveRecordError='Cannot clear pending move record '+$SharedMovePath+'. Geometry changes are blocked. Use X (Reset pending move) or -ResetPendingMove after checking the affected windows. '+$_.Exception.Message

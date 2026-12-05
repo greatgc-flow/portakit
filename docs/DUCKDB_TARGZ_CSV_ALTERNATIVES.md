@@ -2,9 +2,15 @@
 
 **RESEARCH ONLY / NOT ADMITTED.** The checked-in catalog and canonical 151 software selections / 19 SHA-pinned installable tools are unchanged. This is source-and-structure evidence, not a vendor runtime installer, publisher signature or corporate EULA/EDR approval.
 
-## 1. DuckDB 2.0.0 Windows x64 original: read-only preflight
+## 1. DuckDB Windows x64 original: read-only preflight
 
-Official [DuckDB installation docs](https://duckdb.org/docs/2.0/installation) publish the Windows CLI asset **duckdb-cli-windows-amd64.tar.gz** and its SHA-256: **91663c2f36c2a334b0e5e639006d8c29c29e013af0c477d80bb931df68870312**. GitHub release metadata records **19,663,611 compressed bytes**, not extracted size. Windows requires the Microsoft Visual C++ Redistributable. DuckDB extensions, SQL access to local files, and network use need separate sandbox review.
+<!-- policy:duckdb-release -->
+| Release | Selected asset | Compressed bytes | SHA-256 from release metadata |
+| --- | --- | ---: | --- |
+| DuckDB v2.0.0 | `duckdb-cli-windows-amd64.tar.gz` | 19,663,611 | `91663c2f36c2a334b0e5e639006d8c29c29e013af0c477d80bb931df68870312` |
+<!-- /policy:duckdb-release -->
+
+Windows requires the Microsoft Visual C++ Redistributable. DuckDB extensions, SQL access to local files, and network use need separate sandbox review.
 
 The current PortaKit core accepts ZIP, EXE and verified SFX7z, **not tar.gz**. Do not rename TAR as ZIP, run a remote install script, or bypass current installer guards.
 
@@ -12,13 +18,13 @@ Run only when separately authorized to obtain the original file:
 
 ~~~cmd
 rem SHA and structure audit: does not write or extract anything.
-python -I scripts/targz_preflight.py --original D:\ApprovedVendorArchives\duckdb-cli-windows-amd64.tar.gz
+python -I scripts/targz_preflight.py --original D:\ApprovedVendorArchives\YOUR_ORIGINAL.tar.gz
 
 rem Optional new-only local JSON plus byte-mirrored console .log.
-python -I scripts/targz_preflight.py --original D:\ApprovedVendorArchives\duckdb-cli-windows-amd64.tar.gz --out D:\LocalEvidence\DuckDbTarAudit.json
+python -I scripts/targz_preflight.py --original D:\ApprovedVendorArchives\YOUR_ORIGINAL.tar.gz --out D:\LocalEvidence\DuckDbTarAudit.json
 ~~~
 
-The auditor reuses the explicitly RESEARCH_ONLY DuckDB source record's SHA and verifies the exact local original. It then streams TAR/gzip **without extracting anything to disk**; checks the gzip checksum, all regular-file bodies, case-insensitive Windows path collisions, traversal/device names, file-as-parent, special/link members, unsupported PAX, total member count (maximum 4,096), depth (maximum 32), expanded logical bytes (maximum 512 MiB), and decompressed TAR stream headers/padding budget. It computes the original SHA again after streaming. It never uses TAR extract/extractall, runs vendor executables, downloads, installs, changes PATH/registry/services/drivers or opens network listeners.
+The auditor reuses the explicitly RESEARCH_ONLY DuckDB source record's SHA and verifies the exact local original. It then streams TAR/gzip **without extracting anything to disk**; checks the gzip checksum, all regular-file bodies, case-insensitive Windows path collisions, traversal/device names, file-as-parent, special/link members, unsupported PAX, total member count and expanded logical bytes using the [core archive bounds](SPEC.md#archive-bounds), member depth, and decompressed TAR stream headers/padding budget. It computes the original SHA again after streaming. It never uses TAR extract/extractall, runs vendor executables, downloads, installs, changes PATH/registry/services/drivers or opens network listeners.
 
 Exit 0 means **LOCAL ORIGINAL SHA AND STRUCTURE PASSED AT THAT TIME ONLY**; failure/unsafe input is exit 2. A green audit is not installer approval, corporate EULA/EDR, source authenticity attestation or proof DuckDB can run safely. The real official archive member layout has **NOT** been tested here; CI uses synthetic safe/hostile TAR fixtures. If actual TAR metadata exceeds the strict supported subset, preserve the original and review manually rather than weakening safety by default. New-only JSON and exact console logs remain local; never commit real corporate workstation paths or files to this PUBLIC repo.
 
@@ -28,11 +34,14 @@ Remaining gates: independent original SHA on authorized Windows host, actual exp
 
 ## 2. qsv and xan versus archived xsv / current Miller
 
+<!-- policy:miller-baseline -->
+The installed comparison baseline is the catalog's **Miller 6.22.0** pin.
+<!-- /policy:miller-baseline -->
+
 Supplemental structured evidence: [CSV alternatives release metadata](../research/CSV_ALTERNATIVES_20261031.json). All values are **compressed GitHub release asset sizes**, not expanded footprint or actual operator tests.
 
 | Tool | Official Windows x64 asset | Compressed bytes | Maintenance and license note | Assessment |
 | --- | --- | ---: | --- | --- |
-| Miller 6.22.0 | Existing pinned ZIP in catalog | Not newly measured | Existing independent pinned baseline | Retain as current baseline |
 | xsv 0.13.0 | Old Windows x64 MSVC ZIP | 792,499 | Upstream archived in 2025, GitHub release API lacks SHA | Deprioritize |
 | [qsv 27.0.1](https://github.com/dathere/qsv/releases/tag/27.0.1) | x64 MSVC ZIP | **402,543,109** | [MIT since version after 21.1.1](https://github.com/dathere/qsv/blob/master/COPYING) | Over current 100 MiB compressed archive cap |
 | qsv 27.0.1 | x64 GNU ZIP | **129,287,020** | Same upstream | Also over cap; do not weaken guard merely to admit |

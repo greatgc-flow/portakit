@@ -181,7 +181,7 @@ def emit(report, out=None):
 def run(argv=None):
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument("--kit", required=True, help="validated v1/v2 personal-kit JSON")
-    p.add_argument("--root", default="portable", help="planned managed install root")
+    p.add_argument("--root", default=kit.core.DEFAULT_ROOT, help="planned managed install root")
     p.add_argument("--archive-dir", help="optional user-provided original vendor files")
     p.add_argument("--skip-pending", action="store_true",
                    help="explicit approved-pins-only consent; excludes all plugins/research")

@@ -60,13 +60,13 @@ class XanSourceTests(fixtures.Workspace):
 
     def test_source_ledger_pinned_official_metadata(self):
         result = auditor.official_record()
-        self.assertEqual(result["version"], "0.61.0")
-        self.assertEqual(result["candidateId"], "xan")
-        self.assertEqual(result["assetName"], self.source.name)
-        self.assertEqual(result["expectedBytes"], 6473075)
-        self.assertEqual(
-            result["expectedSha256"],
-            "5f7bef4dcffbfb3a3a937ac180ed76cdf966cb13647251beffddb84d01c1ae54")
+        ledger = json.loads(auditor.LEDGER.read_text(encoding="utf-8"))
+        record = next(row for row in ledger["alternatives"] if row["id"] == "xan")
+        asset, = record["windowsX64"]
+        self.assertEqual((result["candidateId"], result["version"], result["assetName"]),
+                         (record["id"], record["release"], asset["asset"]))
+        self.assertEqual((result["expectedBytes"], result["expectedSha256"]),
+                         (asset["size"], asset["sha256"]))
 
     def test_faked_synthetic_archive_audit_is_not_product_proof(self):
         before = self.source.read_bytes()

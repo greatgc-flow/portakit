@@ -14,6 +14,8 @@ import threading
 
 
 MAX_CAPTURE = 256 * 1024
+MAX_CAPTURE_OVERRIDE = 1024 * 1024
+CLEANUP_TIMEOUT_SECONDS = 2
 DEFAULT_TIMEOUT = 600
 MAX_TIMEOUT = 3600
 
@@ -32,9 +34,9 @@ def run_bounded(argv, *, timeout_seconds=DEFAULT_TIMEOUT,
 
     Args:
         argv: Exact non-shell child command. Caller owns validation/permission.
-        timeout_seconds: Positive int 1..3600; default 600s per installed tool.
-        max_capture_bytes: Positive int (<= 1MiB), per stdout and stderr;
-                           default 256KiB. Overflow is an explicit failure.
+        timeout_seconds: Positive int up to MAX_TIMEOUT, default DEFAULT_TIMEOUT.
+        max_capture_bytes: Per-stream cap up to MAX_CAPTURE_OVERRIDE, default
+                           MAX_CAPTURE. Overflow is an explicit failure.
 
     Returns:
         subprocess.CompletedProcess with UTF-8 replacement-decoded streams.
@@ -53,10 +55,10 @@ def run_bounded(argv, *, timeout_seconds=DEFAULT_TIMEOUT,
         raise ValueError("Expected nonempty argv string list")
     if (type(timeout_seconds) is not int or
             not 1 <= timeout_seconds <= MAX_TIMEOUT):
-        raise ValueError("Child timeout must be an integer in 1..3600 seconds")
+        raise ValueError(f"Child timeout must be an integer in 1..{MAX_TIMEOUT} seconds")
     if (type(max_capture_bytes) is not int or
-            not 1 <= max_capture_bytes <= 1024 * 1024):
-        raise ValueError("Child output cap must be an integer in 1..1048576 bytes")
+            not 1 <= max_capture_bytes <= MAX_CAPTURE_OVERRIDE):
+        raise ValueError(f"Child output cap must be an integer in 1..{MAX_CAPTURE_OVERRIDE} bytes")
 
     child = subprocess.Popen(argv, stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -123,7 +125,7 @@ def run_bounded(argv, *, timeout_seconds=DEFAULT_TIMEOUT,
             except OSError:
                 pass
             try:
-                child.wait(timeout=2)
+                child.wait(timeout=CLEANUP_TIMEOUT_SECONDS)
             except subprocess.TimeoutExpired:
                 failure = "RUNTIME_ERROR"
         except OSError:
@@ -133,14 +135,14 @@ def run_bounded(argv, *, timeout_seconds=DEFAULT_TIMEOUT,
             except OSError:
                 pass
         for worker in threads:
-            worker.join(timeout=2)
+            worker.join(timeout=CLEANUP_TIMEOUT_SECONDS)
         if any(worker.is_alive() for worker in threads):
             pipe_failure.set()  # Descendant may still hold an inherited pipe.
     finally:
         if child.poll() is None:
             try:
                 child.kill()
-                child.wait(timeout=2)
+                child.wait(timeout=CLEANUP_TIMEOUT_SECONDS)
             except (OSError, subprocess.TimeoutExpired):
                 pass
         for pipe in (child.stdout, child.stderr):

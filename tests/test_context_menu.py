@@ -98,7 +98,7 @@ class ContextMenuTests(unittest.TestCase):
                           "url": "https://example.invalid/releases/download/test/" +
                                  app + ".zip"})
             state[app] = {"version": "test", "dest": app, "sha256": "a" * 64}
-        (self.root / ".portakit-state.json").write_text(json.dumps(state))
+        (self.root / menu.core.STATE_NAME).write_text(json.dumps(state))
         (self.repo / "catalog.json").write_text(json.dumps({"tools": tools}))
 
     def run_menu(self, verb, app):
@@ -189,7 +189,7 @@ class ContextMenuTests(unittest.TestCase):
 
     def test_missing_managed_receipt_is_stale_not_foreign_and_removable(self):
         self.run_menu("install", "notepad++")
-        (self.root / ".portakit-state.json").unlink()
+        (self.root / menu.core.STATE_NAME).unlink()
         state = self.run_menu("status", "notepad++")
         self.assertEqual(state["items"][0]["state"], "stale")
         self.assertFalse(state["changed"])
@@ -200,8 +200,8 @@ class ContextMenuTests(unittest.TestCase):
         other_root = self.dir / "moved-root"
         (other_root / "winmerge").mkdir(parents=True)
         (other_root / "winmerge" / menu.EXES["winmerge"]).write_bytes(b"EXE")
-        (other_root / ".portakit-state.json").write_bytes(
-            (self.root / ".portakit-state.json").read_bytes())
+        (other_root / menu.core.STATE_NAME).write_bytes(
+            (self.root / menu.core.STATE_NAME).read_bytes())
         before = {key: dict(value) for key, value in self.registry.keys.items()}
         report = menu.perform("status", "winmerge", other_root, self.repo,
                               self.registry)
@@ -215,7 +215,7 @@ class ContextMenuTests(unittest.TestCase):
         for mutation in ("no-sha", "wrong-sha", "wrong-version"):
             with self.subTest(mutation=mutation):
                 self.run_menu("install", "notepad++")
-                state_file = self.root / ".portakit-state.json"
+                state_file = self.root / menu.core.STATE_NAME
                 source = json.loads(state_file.read_text(encoding="utf-8"))
                 if mutation == "no-sha":
                     source["notepad++"].pop("sha256")
@@ -236,7 +236,7 @@ class ContextMenuTests(unittest.TestCase):
 
     def test_duplicate_json_fields_and_catalog_ids_fail_closed(self):
         catalog_path = self.repo / "catalog.json"
-        state_path = self.root / ".portakit-state.json"
+        state_path = self.root / menu.core.STATE_NAME
         valid_catalog = catalog_path.read_text(encoding="utf-8")
         valid_state = state_path.read_text(encoding="utf-8")
         tests = (
@@ -260,7 +260,7 @@ class ContextMenuTests(unittest.TestCase):
                                 encoding="utf-8")
 
     def test_unmanaged_or_missing_app_never_registers(self):
-        state = self.root / ".portakit-state.json"
+        state = self.root / menu.core.STATE_NAME
         state.unlink()
         with self.assertRaisesRegex(menu.MenuError, "managed"):
             self.run_menu("install", "notepad++")
@@ -284,12 +284,12 @@ class ContextMenuTests(unittest.TestCase):
             self.root / "notepad++" / "menu.log",
             self.root / "winmerge" / "menu.log",
             self.root / "notepad++" / "plugins" / "menu.log",
-            self.root / "notepad++.old" / "menu.log",
-            self.root / ".portakit-stage-test.tmp" / "menu.log",
+            self.root / menu.core.backup_name("notepad++") / "menu.log",
+            self.root / menu.core.INSTALLER_STAGE_TEMPLATE.format("test") / "menu.log",
             self.root / "misc" / "menu.log",
             self.root / "direct.log",
         )
-        state_before = (self.root / ".portakit-state.json").read_bytes()
+        state_before = (self.root / menu.core.STATE_NAME).read_bytes()
         for verb in ("status", "install", "remove"):
             for path in paths:
                 with self.subTest(verb=verb, path=str(path)):
@@ -305,7 +305,7 @@ class ContextMenuTests(unittest.TestCase):
                     self.assertIn("within --root", err.getvalue())
                     self.assertFalse(path.exists())
                     action.assert_not_called()
-        self.assertEqual((self.root / ".portakit-state.json").read_bytes(),
+        self.assertEqual((self.root / menu.core.STATE_NAME).read_bytes(),
                          state_before)
         self.assertFalse(self.registry.keys)
 
@@ -313,7 +313,7 @@ class ContextMenuTests(unittest.TestCase):
         """Reserved and external new logs remain supported with no registry side effects."""
         import contextlib
         import io
-        for target in (self.root / ".portakit-evidence" / "context.log",
+        for target in (self.root / menu.core.EVIDENCE_DIR / "context.log",
                        self.dir / "external-context.log"):
             with self.subTest(target=str(target)):
                 out, err = io.StringIO(), io.StringIO()

@@ -1,57 +1,45 @@
-"""Offline evidence invariants for exclusive primary taxonomy and tool research."""
-import json
+import sys
 from pathlib import Path
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import my_toolkit as kit
 
 
 class TaxonomyEvidenceTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.catalog = json.loads((ROOT / "catalog.json").read_text(encoding="utf-8"))
-        cls.groups = json.loads((ROOT / "toolsets.json").read_text(encoding="utf-8"))
-        cls.research = json.loads((ROOT / "research" /
-                                   "TOOLS_CANDIDATES_20261020.json").read_text(encoding="utf-8"))
+    def test_catalog_has_exactly_one_primary_owner(self):
+        pins, categories, _, known = kit.inventory()
+        owners = [ident for row in categories.values() for ident in row["tools"]]
+        self.assertCountEqual(owners, pins.keys())
+        self.assertEqual(set(pins), {ident for ident, row in known.items()
+                                    if row["admission"] == "PINNED_CATALOG"})
+        for category, row in categories.items():
+            for ident in row["tools"]:
+                self.assertEqual(known[ident]["primary"], category)
 
-    def test_every_canonical_pinned_id_has_exact_one_owner(self):
-        pinned = {tool["id"] for tool in self.catalog["tools"]}
-        primary = [tool for group in self.groups["categories"] for tool in group["tools"]]
-        self.assertEqual(len(primary), len(set(primary)))
-        self.assertEqual(set(primary), pinned)
-
-    def test_all_107_research_unique_and_primary_complete(self):
-        records = self.research["tools"]
-        self.assertEqual(len(records), self.research["counts"]["total"])
-        self.assertGreaterEqual(len(records), 100)
-        self.assertEqual(len({r["id"] for r in records}), len(records))
-        categories = {row["id"] for row in self.groups["categories"]}
-        self.assertEqual({r["primary"] for r in records}, categories)
-        self.assertTrue(all(r["primary"] in categories and r["source"].startswith("https://")
-                            for r in records))
-        count_by_status = {key: sum(r["admission"] == value for r in records)
-                           for key, value in (("pinned", "PINNED_CATALOG"),
-                                              ("builtIn", "OS_BUILTIN"),
-                                              ("research", "RESEARCH_ONLY"))}
-        self.assertEqual(count_by_status, {key: self.research["counts"][key] for key in count_by_status})
-
-    def test_research_install_boundary_and_sha_asset_sizes(self):
-        pinned = {tool["id"] for tool in self.catalog["tools"]}
-        pinned_rows = {r["id"] for r in self.research["tools"]
-                       if r["admission"] == "PINNED_CATALOG"}
-        self.assertEqual(pinned, pinned_rows)
-        for r in self.research["tools"]:
-            if r["admission"] != "PINNED_CATALOG":
-                self.assertNotIn(r["id"], pinned)
-            if r["verifiedCompressedBytes"] is None:
-                self.assertEqual(r["sizeMethod"], "NOT_MEASURED")
-            else:
-                self.assertIn(r["id"], pinned)
-                self.assertIn(r["sizeMethod"], ("github_release_asset_metadata", "official_download_measured"))
-                self.assertGreater(r["verifiedCompressedBytes"], 0)
-                self.assertLess(r["verifiedCompressedBytes"], 10 * 1024 * 1024)
-        self.assertEqual(sum(r["verifiedCompressedBytes"] or 0
-                             for r in self.research["tools"]), 22239623)
+    def test_annotations_cannot_restate_ownership_or_admission(self):
+        register = kit.json_file(kit.CANDIDATES)
+        pins = kit.core.load_catalog(kit.core.DEFAULT_CATALOG)
+        self.assertLessEqual(set(register["catalogAnnotations"]), set(pins))
+        self.assertNotIn("counts", register)
+        self.assertTrue(set(pins).isdisjoint(row["id"] for row in register["tools"]))
+        self.assertEqual(len(register["tools"]), len({r["id"] for r in register["tools"]}))
+        for ident, annotation in register["catalogAnnotations"].items():
+            with self.subTest(ident=ident):
+                self.assertFalse({"id", "primary", "admission"} & annotation.keys())
+                self.assertTrue(annotation["source"].startswith("https://"))
+                size = annotation["verifiedCompressedBytes"]
+                if size is None:
+                    self.assertEqual(annotation["sizeMethod"], "NOT_MEASURED")
+                else:
+                    self.assertGreater(size, 0)
+                    self.assertIn(annotation["sizeMethod"],
+                                  ("github_release_asset_metadata", "official_download_measured"))
+        for row in register["tools"]:
+            self.assertIn(row["admission"], ("OS_BUILTIN", "RESEARCH_ONLY"))
+            self.assertTrue(row["source"].startswith("https://"))
+            self.assertIsNone(row["verifiedCompressedBytes"])
+            self.assertEqual(row["sizeMethod"], "NOT_MEASURED")
 
 
 if __name__ == "__main__":

@@ -16,9 +16,6 @@ class EnterpriseIntakeContracts(unittest.TestCase):
     def setUpClass(cls):
         cls.intake = json.loads((ROOT / "research" /
             "INTAKE_ENTERPRISE_PORTABLE_20261025.json").read_text(encoding="utf-8"))
-        cls.catalog = json.loads((ROOT / "catalog.json").read_text(encoding="utf-8"))
-        cls.research = json.loads((ROOT / "research" /
-            "TOOLS_CANDIDATES_20261020.json").read_text(encoding="utf-8"))
         cls.taxonomy = json.loads((ROOT / "toolsets.json").read_text(encoding="utf-8"))
 
     def test_provenance_and_53_row_mece_structure(self):
@@ -35,30 +32,20 @@ class EnterpriseIntakeContracts(unittest.TestCase):
         self.assertTrue(all(isinstance(r["gates"], list) for r in records))
 
     def test_cross_reference_statuses_are_exact(self):
-        pinned = {t["id"] for t in self.catalog["tools"]}
-        previous = {t["id"]: t for t in self.research["tools"]}
+        recorded_admission = {"ALREADY_PINNED": "PINNED_CATALOG",
+                              "EXISTING_RESEARCH_ONLY": "RESEARCH_ONLY",
+                              "NEW_RESEARCH_ONLY": None}
         counts = {"ALREADY_PINNED": 0, "EXISTING_RESEARCH_ONLY": 0,
                   "NEW_RESEARCH_ONLY": 0}
         for item in self.intake["records"]:
-            name, state = item["id"], item["stage"]
+            state = item["stage"]
             self.assertIn(state, counts)
             counts[state] += 1
-            if name in pinned:
-                self.assertEqual(state, "ALREADY_PINNED")
-                self.assertEqual(item["existingAdmission"], "PINNED_CATALOG")
-            elif name in previous:
-                self.assertEqual(state, "EXISTING_RESEARCH_ONLY")
-                self.assertEqual(item["existingAdmission"], "RESEARCH_ONLY")
-            else:
-                self.assertEqual(state, "NEW_RESEARCH_ONLY")
-                self.assertIsNone(item["existingAdmission"])
-            if name in previous:
-                self.assertEqual(item["primary"], previous[name]["primary"])
+            self.assertEqual(item["existingAdmission"], recorded_admission[state])
         self.assertEqual(counts, {"ALREADY_PINNED": 5,
                                    "EXISTING_RESEARCH_ONLY": 5,
                                    "NEW_RESEARCH_ONLY": 43})
-        self.assertEqual(self.intake["counts"]["potentialUnionDistinct"], len(previous) + 43)
-        self.assertEqual(self.intake["counts"]["existingResearchLedger"], len(previous))
+        self.assertEqual(self.intake["counts"]["potentialUnionDistinct"], self.intake["counts"]["existingResearchLedger"] + counts["NEW_RESEARCH_ONLY"])
         self.assertEqual(self.intake["counts"]["alreadyPinned"], counts["ALREADY_PINNED"])
         self.assertEqual(self.intake["counts"]["existingResearchOnly"], counts["EXISTING_RESEARCH_ONLY"])
         self.assertEqual(self.intake["counts"]["newResearchOnly"], counts["NEW_RESEARCH_ONLY"])

@@ -17,27 +17,47 @@
     if ($Report.ProfileRevision -eq 0 -and @($Report.Items | Where-Object {$_.Status -eq 'Planned'}).Count -eq 0) { Write-Host '설정 예: -ConfigPath .\Aegis.Processes.csv. 허용한 프로세스의 보이는 일반 창만 대상입니다.' }
 }
 
-function Get-AegisSharedMovePath {
+function Get-AegisSharedMoveDirectory {
     # Hosts share this file within the current user's Windows session.
     $root=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
-    if ([string]::IsNullOrEmpty($root)) { throw 'Shared Aegis session storage is unavailable.' }
+    if ([string]::IsNullOrEmpty($root)) { return '' }
     $process=[Diagnostics.Process]::GetCurrentProcess()
     try { $directory=[IO.Path]::Combine($root,('PortaKit-Aegis-Session-'+$process.SessionId)) }
     finally { $process.Dispose() }
+    return (Get-AegisLocalPath $directory)
+}
+
+function Get-AegisSharedMovePath {
+    $directory=Get-AegisSharedMoveDirectory
+    if ($directory -eq '') { throw 'Shared Aegis session storage is unavailable.' }
     return (Get-AegisLocalPath ([IO.Path]::Combine($directory,'pending-move.xml')))
+}
+
+function Assert-AegisSharedMovePlainPath {
+    param([string]$Path)
+    # Trust the OS-selected profile location, including relocation junctions.
+    # Custom library paths still receive the full ancestor check.
+    $path=Get-AegisLocalPath $Path
+    $directory=Get-AegisSharedMoveDirectory
+    $prefix=$directory+[IO.Path]::DirectorySeparatorChar
+    if ($directory -ne '' -and $path.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) {
+        Assert-AegisPlainPath $path ([IO.Path]::GetDirectoryName($directory))
+    } else {
+        Assert-AegisPlainPath $path
+    }
 }
 
 function Reset-AegisPendingMove {
     param([string]$Path)
     $report=New-AegisReport 'Inspect' $false
-    Assert-AegisPlainPath $Path
+    Assert-AegisSharedMovePlainPath $Path
     Assert-AegisConsoleInput
     $answer=Read-Host ('Check the affected windows first. An OS move can still complete after reset. Type RESET to delete '+$Path)
     if ([string]$answer -cne 'RESET') {
         $report.Status='ResetCancelled';$report.ExitCode=1;$report.Detail='Pending move reset cancelled.'
         return $report
     }
-    Assert-AegisPlainPath $Path
+    Assert-AegisSharedMovePlainPath $Path
     try { [IO.File]::Delete($Path) } catch [IO.DirectoryNotFoundException] { }
     foreach ($entry in $global:AegisPendingMoves) {
         if (-not [string]::IsNullOrEmpty($entry.SharedId)) { $entry.Pending=$false;$entry.Unavailable=$true }

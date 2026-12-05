@@ -2,18 +2,28 @@
 
 ## General ZIP expanded-data safety limit (R2, 2026-10-23)
 
-In addition to the 100 MiB compressed vendor-download limit, standard ZIP archives are rejected **before extraction** when there are more than **4,096 entries** (including directories) or more than **512 MiB of declared expanded content** in aggregate. Streaming extraction also rejects any member whose actual extracted byte count differs from its declared size, before promoting the stage into a managed installation. The official 7-Zip SFX-as-DATA extractor retains its own separate stricter limits. A future unusually large vendor ZIP must undergo a reviewed limit/size change with explicit negative tests, not an implicit bypass. There is no automatic override or fallback download. This is an application-level bound, not a substitute for OS disk quotas, anti-malware validation, or a trusted vendor SHA pin.
+## Archive bounds
+
+<!-- policy:zip-bounds -->
+Standard ZIP preflight accepts at most **4,096 entries** and **512 MiB** of declared expanded content. The compressed vendor download cap is **100 MiB**.
+<!-- /policy:zip-bounds -->
+
+Streaming extraction verifies each actual byte count against its declared size before promotion.
+
+<!-- policy:sfx-bounds -->
+The SFX parser caps listing text at 1,048,576 characters and accepts at most **512 members** and **64 MiB** of expanded data. Listing and extraction time out after 30 and 60 seconds, respectively.
+<!-- /policy:sfx-bounds -->
 
 Windows CLI, Python 3.11+ stdlib only, single module `portakit.py` + `catalog.json`. No JSON schemas.
 Commands: `list | install ID | update ID | configure ID | remove ID`; global `--json`, `--root DIR`, optional `--log-file FILE` for exclusive-create, user-chosen local console transcript.
 
 Opt-in core evidence mirrors each program-produced stdout/stderr text write to an exclusive-create UTF-8 file and retains the unchanged console/JSON protocol. Existing paths or missing/untrusted directories block operation **before execution**. For mutating core commands, a log inside the managed root is allowed only under `ROOT/.portakit-evidence/` (explicitly created by the user), or else it must be outside `ROOT`; this avoids cleanup/remove/update destroying the currently open evidence file. The pure `list` command is not subject to this placement restriction. No default evidence writes or parent mkdir. Help/argument-parse failures are not persisted. If log writes fail after an operation starts, the invocation fails rather than treating partial evidence as success, but operation rollback or atomic log persistence is **not** guaranteed; never publish private evidence to the public repository.
-MVP tools: notepad++, winmerge, jq (single exe). Limits: 100 MiB download cap, reserved names (`.portakit*`, `*.old`), single-root zip flatten (roots compared case-insensitively).
+ZIP extraction flattens a single root, compared case-insensitively.
 Out of scope: download cache, automatic or silent configuration, offline bundles, doctor, pip tools, shims, general nested/plugin destinations, installed status in `list`, and force reinstall flags. Exception: `install ID --recommended` for new installs and explicit `configure ID` for existing managed installations.
 
 ## Optional category/profile composition contract (schema v2)
 
-- `toolsets.json` is a **declarative selection manifest**, not a download authority. Schema v2 enforces exactly one primary category for every currently pinned ID. The ten canonical domains are `files`, `text`, `structured-data`, `system`, `network`, `security`, `development`, `automation`, `documents`, and `transfer`. Missing/duplicate tool owners, unknown tool IDs, unknown categories and name collisions are fatal before any install.
+- `toolsets.json` is a **declarative selection manifest**, not a download authority. Schema v2 enforces exactly one primary category for every currently pinned ID. See the [primary category table](TOOLSETS.md#mutually-exclusive-primary-domains). Missing/duplicate tool owners, unknown tool IDs, unknown categories and name collisions are fatal before any install.
 - Cross-functional `profiles` can select a validated collection of canonical categories and/or individual pinned IDs; the resolver deduplicates in deterministic order. `aliases` preserve the *exact earlier selector results*: `common`, `os`, `nw`, `dev`, `data`, `diag`. Old profile IDs `minimal`, `mes-support`, `developer` are retained. V1 custom manifests are still accepted. No hidden profile auto-install or automatic category pin adoption.
 - `scripts/toolsets.py list` displays canonical domains, profiles and separated historical aliases; `plan [NAME...]` is entirely read-only; `apply [NAME...] --yes` calls core installer for only missing exact pins. `--include`/`--exclude` refer to approved individual catalog IDs only. `--recommended` acts solely on **fresh installs**, not on existing user configuration; no implicit right-click registry registration.
 - Toolset `status_of` is a read-only receipt-and-directory presence test: an exact version/SHA/dest receipt plus a **missing** directory is `blocked-missing`, and plus an **empty** directory is `blocked-empty`; neither may count as `already-installed` or successful post-install evidence. Nonempty does **not** certify binary integrity or runnable software. A destination owned by another state ID (compared case-insensitively) or a receipt whose `dest` differs from the catalog is `blocked-destination`; an existing `<dest>.old` is `blocked-backup`, an unmanaged existing directory is `blocked-unmanaged`, and a version/SHA mismatch is `blocked-pin`. Any `blocked-*` status blocks the whole batch before any download.
@@ -35,8 +45,12 @@ Out of scope: download cache, automatic or silent configuration, offline bundles
 ## 0. Opt-in recommended installation
 
 - Optional global `--recommended` is valid only for `install ID`; all other commands return usage 1. `configure ID` explicitly applies recommendations without the flag. When absent, all original behavior remains unchanged; state schema and result envelopes are unchanged.
-- `recommended` is an optional catalog object: `{ "settings": "notepad++-dev"|"winmerge-dev", "plugins": [{ "id", "version", "url", "sha256", "dest", "requiredFile" }] }`. Validate all entries at catalog load. Plugins require pinned HTTPS URL, 64-hex SHA, destination `plugins/<name>`, and a top-level DLL file name, with at most 8 unique plugin destinations. Settings profile must match tool ID. Only shipped Notepad++ x64 profile requests external plugins; WinMerge profile seeds local INI and requires bundled vendor Office scripts. Optional `bundledPlugins` (WinMerge only) must be a list of up to 20 unique single-segment `.sct`/`.dll` filenames within `MergePlugins`, validated at catalog load and checked in the freshly extracted stage before commit. Generic package installation is not a supported feature.
-- On an opted-in `install`, download and safely unpack the normal application to a private stage. Apply recommended settings to this stage (Notepad++ portable marker, XML TabSetting 4/yes; WinMerge portable INI `[WinMerge]` section with `Settings/ViewLineNumbers=1`, `Settings/PluginsEnabled=1`, and `Settings/UnpackerMode=1` (verified against upstream 2.16.46 OptionsDef.h / IniOptionsMgr.cpp)), then download each pinned plugin to a private temp, enforce existing 100 MiB SHA-256 and safe ZIP rules, extract under the plugin's destination and assert `requiredFile` exists. Refuse pre-existing plugin destination; never overwrite packaged files. Commit the stage with the original two-phase rename/state process **only when all steps succeed**. Network, integrity, archive, config, or missing DLL errors abort with no managed install and temps cleaned.
+- `recommended` is an optional catalog object: `{ "settings": "notepad++-dev"|"winmerge-dev", "plugins": [{ "id", "version", "url", "sha256", "dest", "requiredFile" }] }`. Validate all entries at catalog load. Plugins require pinned HTTPS URL, 64-hex SHA, destination `plugins/<name>`, and a top-level DLL file name and unique plugin destinations. Settings profile must match tool ID. Only shipped Notepad++ x64 profile requests external plugins; WinMerge profile seeds local INI and requires bundled vendor Office scripts. Optional `bundledPlugins` (WinMerge only) must be a list of unique single-segment `.sct`/`.dll` filenames within `MergePlugins`, validated at catalog load and checked in the freshly extracted stage before commit. Generic package installation is not a supported feature.
+
+<!-- policy:recommended-bounds -->
+A recommended profile can contain at most 8 downloaded plugins and 20 bundled plugin filenames.
+<!-- /policy:recommended-bounds -->
+- On an opted-in `install`, download and safely unpack the normal application to a private stage. Apply recommended settings to this stage (Notepad++ portable marker, XML TabSetting 4/yes; WinMerge portable INI `[WinMerge]` section with `Settings/ViewLineNumbers=1`, `Settings/PluginsEnabled=1`, and `Settings/UnpackerMode=1` (verified against upstream 2.16.46 OptionsDef.h / IniOptionsMgr.cpp)), then download each pinned plugin to a private temp, verify SHA-256 and enforce the existing download and ZIP bounds, extract under the plugin's destination and assert `requiredFile` exists. Refuse pre-existing plugin destination; never overwrite packaged files. Commit the stage with the original two-phase rename/state process **only when all steps succeed**. Network, integrity, archive, config, or missing DLL errors abort with no managed install and temps cleaned.
 - After install, updates preserve user configuration and third-party files through the original `preserveOnUpdate` and `preserveMissingOnUpdate` semantics. No additional auto-download of third-party plugin updates. No global PATH, registry modifications or automatic plugin execution by PortaKit; the editor may load plugins on launch.
 
 ## 0a. Configuring an existing managed installation
@@ -48,10 +62,16 @@ Out of scope: download cache, automatic or silent configuration, offline bundles
 - JSON result keys for `configure` are `id`, `version`, `dest`, `changed`. A second configure normally performs no downloads or modifications.
 
 ## 1. Root, layout, lock
-- `--root` default `portable`, relative to the cwd. No PATH edits, no shims. install/update/remove mkdir ROOT (parents) before locking; `list` never does.
-- Under ROOT: `<dest>\` (one path segment), `<dest>.old` (the only backup name), `.portakit-state.json`, `.portakit-lock`, and temps matching `.portakit-*.tmp`: `.portakit-stage-<id>.tmp` (dir), `.portakit-dl-<id>.tmp` (download), `.portakit-state.<hex>.tmp`.
-- Lock: open (create) `.portakit-lock`, seek 0, `msvcrt.locking(fd, LK_NBLCK, 1)`; held for the whole op, released by Windows on process death. File stays empty. Held elsewhere -> exit 6, nothing touched. `list` takes no lock, reads only the catalog, and does not clean temporary files.
-- After locking, delete every `ROOT\.portakit-*.tmp` (links inside are unlinked, never followed). A stage is never reused; `dest` only ever appears by one rename of a fully built stage.
+<!-- policy:layout -->
+- The default `--root` is `portable` relative to the working directory. The adjacent catalog is `catalog.json`.
+- ROOT contains managed directories, backups named `<dest>.old`, and the core receipt `.portakit-state.json`.
+- The core lock is `.portakit-lock` and the batch lock is `.portakit-toolset-lock`. Plugin receipts use `.portakit-plugin-state.json`. Allowed in-root logs go under `.portakit-evidence/`.
+- Core cleanup matches `.portakit-*.tmp`. Staging uses `.portakit-stage-<id>.tmp`, downloads use `.portakit-dl-<id>.tmp`, and atomic state writes use `.portakit-state.<hex>.tmp`.
+- Destination validation reserves `.portakit*` and `*.old` case-insensitively.
+<!-- /policy:layout -->
+
+- Open (or create) the core lock, seek 0, `msvcrt.locking(fd, LK_NBLCK, 1)`; held for the whole op, released by Windows on process death. File stays empty. Held elsewhere -> exit 6, nothing touched. `list` takes no lock, reads only the catalog, and does not clean temporary files.
+- After locking, delete every matching installer temp (links inside are unlinked, never followed). A stage is never reused; `dest` only ever appears by one rename of a fully built stage.
 - Only the state file is overwritten in place: written to a `.tmp`, then `os.replace`d (no partial files). The swap renames below never overwrite.
 
 ## 2. State
@@ -66,7 +86,7 @@ Out of scope: download cache, automatic or silent configuration, offline bundles
 | url | required, `https://` with a host, no whitespace; a pinned release asset; reject any case-insensitive `latest` path segment after URL decoding |
 | sha256 | 64 hex, normalized lowercase. `TODO`/placeholders rejected at load. README states published vs locally computed |
 | artifact | `zip` or `exe` (exe installs as `<id>.exe`) |
-| dest | one path segment; path rule; not `.portakit*`/`*.old`; unique case-insensitively |
+| dest | one path segment; path rule; reject reserved installer names; unique case-insensitively |
 | preserveOnUpdate | optional list (default `[]`) of paths under dest; path rule |
 | preserveMissingOnUpdate | optional list (default `[]`) of existing plugin-directory paths under dest; path rule, each must be a directory at use time |
 
@@ -78,15 +98,17 @@ For every command, reject `--root` if it or any ancestor is a reparse point (exi
 ## 4. Envelope and exit codes
 `--json`: stdout is exactly one object `{"ok":bool,"command":str|null,"data":object|null,"error":null|{"code":str,"message":str}}`, incl. usage errors. Without `--json`, results go to stdout and errors to stderr. The only warning (a `dest.old` that could not be deleted) is one `warning: ...` line on stderr in both modes; it is not in the envelope. `-h/--help` is the sole exception: human text, exit 0, no envelope, even with `--json`.
 `data`: `list` -> `{"items":[catalog entries]}` (human: `id<TAB>version`); install/update -> `{"id","version","dest":<abs path>,"changed":bool}` (no-op update: `changed:false`); remove -> `{"id"}`.
-| exit | error.code | meaning |
+<!-- policy:exits -->
+| Exit | error.code | Meaning |
 | --- | --- | --- |
-| 0 | - | success (incl. no-op update) |
-| 1 | usage | bad args/flags/arity; unknown ID for install |
-| 2 | catalog | invalid catalog |
-| 3 | fetch | network/HTTP/size cap/SHA256 mismatch |
-| 4 | archive | corrupt zip, zip-slip, links, duplicates |
-| 5 | state | bad state; ID already installed/not installed/not in catalog; dest changed; dest is a file/link or an unmanaged dir; `dest` and `dest.old` both present; any other filesystem failure (message carries the OS error) |
-| 6 | busy | lock held by another portakit, or PermissionError/sharing violation when renaming or deleting `dest` (target in use by a running app) |
+| 0 | - | Success, including no-op update |
+| 1 | usage | Bad arguments or unknown install ID |
+| 2 | catalog | Invalid catalog |
+| 3 | fetch | Network, HTTP, size cap or SHA-256 mismatch |
+| 4 | archive | Corrupt archive, unsafe path, link or duplicate |
+| 5 | state | Invalid receipt or managed destination, or filesystem failure |
+| 6 | busy | Lock held or sharing violation while renaming or deleting a destination |
+<!-- /policy:exits -->
 
 ## 5. Operations
 Order: parse -> (install/update) load catalog -> mkdir ROOT -> lock -> delete temps -> read state -> **resolve ID** -> recovery (update only) -> dest-kind check (install/update) -> operate.
@@ -115,5 +137,5 @@ Under `python -I`: malformed catalog (TODO sha256, unsafe paths, device-name id,
 ## Full 7-Zip official SFX-as-DATA extraction contract (2026-10-21)
 
 - An additional **restricted** artifact type `sfx7z` is accepted only for pinned ID `7zip` (official 26.04 x64 SFX installer SHA). It is never launched as an installer. Rather, the already managed `7zr` 26.04 is looked up in the validated catalog and checked against saved state and actual `7zr.exe` SHA before any vendor download; no automatic prereq install.
-- `portakit.py extract()` parses `7zr.exe l -slt` output to validate 7z type, hard 512-member/64MiB expanded bounds, relative DOS-safe paths, no case-insensitive collisions, encrypted/link/special files or file-as-dir. Calls `7zr x -y -bd` into existing private staging dir, verifies complete expected filesystem, link-free and byte-size matching, and delegates to the original transactional rename/rollback. Only trusted `7zr` EXE is spawned; vendor SFX installer and bundled `Uninstall.exe` are NEVER spawned.
+- `portakit.py extract()` parses `7zr.exe l -slt` output to validate 7z type, the independent SFX bounds above, relative DOS-safe paths, no case-insensitive collisions, encrypted/link/special files or file-as-dir. Calls `7zr x -y -bd` into existing private staging dir, verifies complete expected filesystem, link-free and byte-size matching, and delegates to the original transactional rename/rollback. Only trusted `7zr` EXE is spawned; vendor SFX installer and bundled `Uninstall.exe` are NEVER spawned.
 - `toolsets.json`: `7zr` and `7zip` both have exclusive `files` primary domain; `portable-productivity` includes them in prereq-first order. `apply --offline-dir` verifies every missing original vendor file before any installation and rechecks within per-tool install. Neither core nor toolsets register Explorer shell menus or modify system PATH.

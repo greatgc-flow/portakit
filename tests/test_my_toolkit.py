@@ -68,11 +68,18 @@ class KitTests(unittest.TestCase):
         self.assertEqual(kit.read_kit(self.saved, self.pins, self.known), built)
 
     def test_all_tools_available_for_selection_but_not_for_install(self):
-        self.assertEqual(len(self.known), len(self.pins) + 27 + 105)
-        statuses = [x["admission"] for x in self.known.values()]
-        self.assertEqual(statuses.count("PINNED_CATALOG"), len(self.pins))
-        self.assertEqual(statuses.count("OS_BUILTIN"), 27)
-        self.assertEqual(statuses.count("RESEARCH_ONLY"), 105)
+        register = kit.json_file(kit.CANDIDATES)
+        intake = kit.json_file(kit.INTAKE)
+        expected = {"PINNED_CATALOG": set(self.pins), "OS_BUILTIN": set(),
+                    "RESEARCH_ONLY": set()}
+        for row in register["tools"]:
+            expected[row["admission"]].add(row["id"])
+        expected["RESEARCH_ONLY"].update(
+            row["id"] for row in intake["records"]
+            if row["stage"] == "NEW_RESEARCH_ONLY" and row["id"] not in self.pins)
+        for state, ids in expected.items():
+            self.assertEqual({ident for ident, row in self.known.items()
+                              if row["admission"] == state}, ids)
         self.assertIn("secs4net", self.known)
         self.assertIn("duckdb-cli", self.known)
         self.assertIn("nats-server", self.known)

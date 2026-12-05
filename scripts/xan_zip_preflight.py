@@ -57,7 +57,7 @@ def official_record(path=LEDGER):
     version = xan.get("release")
     if (xan.get("sourceRepo") != "https://github.com/medialab/xan" or
             not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version) or
-            original.get("asset") != "xan-x86_64-pc-windows-msvc.zip" or
+            original.get("asset") != xan["id"] + "-x86_64-pc-windows-msvc.zip" or
             type(original.get("size")) is not int or not 0 < original["size"] <= MAX_ARCHIVE_BYTES or
             not isinstance(original.get("sha256"), str) or
             not re.fullmatch(r"[a-f0-9]{64}", original["sha256"])):
@@ -349,7 +349,7 @@ def emit(report, output=None):
 def run(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--original", required=True,
-                        help="previously authorized LOCAL xan 0.61.0 x64 MSVC ZIP")
+                        help="previously authorized LOCAL xan x64 MSVC ZIP from the research release ledger")
     parser.add_argument("--exe", help="optional absolute LOCAL xan.exe to compare by SHA, never execute")
     parser.add_argument("--out", help="optional NEW JSON plus exact local console log")
     args = parser.parse_args(argv)

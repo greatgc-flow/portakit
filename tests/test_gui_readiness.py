@@ -175,7 +175,7 @@ class GuiReadinessTests(unittest.TestCase):
         folder = self.root / pin["dest"]
         folder.mkdir()
         (folder / "sample.txt").write_bytes(b"12345")
-        (self.root / ".portakit-state.json").write_text(
+        (self.root / picker.kit.core.STATE_NAME).write_text(
             json.dumps({"jq": {"version": pin["version"],
                                "sha256": pin["sha256"], "dest": pin["dest"]}}),
             encoding="utf-8")

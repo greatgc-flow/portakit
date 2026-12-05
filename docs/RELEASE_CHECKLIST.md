@@ -2,7 +2,7 @@
 
 ## R2 ZIP extraction acceptance addition (2026-10-23)
 
-The general ZIP importer has a proposed explicit **4,096-member / 512 MiB expanded-data** bounded preflight and actual-byte verification independent of the 100 MiB downloaded-asset cap. Before accepting the change, verify the five corresponding `tests/test_zip_bounds.py` cases on Windows Python **3.11 and 3.14**, including update rollback and no unapproved local changes. For real vendor archives, use the separately opt-in Windows live smoke; passing synthetic tests alone is not GUI/licensed-Office/corporate-security acceptance. Never publish a release without the existing human Gate D.
+Verify the ZIP preflight and byte-count checks in `tests/test_zip_bounds.py` on the Windows regression matrix, including update rollback and no unapproved local changes. The compressed vendor-download limit and ZIP preflight bounds are listed in the [specification](SPEC.md#archive-bounds). For real vendor archives, use the separately opt-in Windows live smoke. The human Gate D remains required.
 
 > **2026-10-22 evidence boundary:** [current comprehensive handoff](handoff/PORTAKIT_COMPLETE_HANDOFF_20261022.md). At that point 17 official immutable source pins, 282 passing unit tests each on Python 3.11 and 3.14, **but workstation GUI, WinMerge Office4 semantic GUI and Sysinternals licensing gates remain NOT_VERIFIED**. No default automated Release or company security approval is implied.
 
@@ -10,7 +10,12 @@ This is a **manual gate**, not an automated publish workflow. A green unit-test 
 
 ## Scope and policy
 
-- Windows only; Python 3.11+; standard library only.
+- Windows only; standard library only.
+
+<!-- policy:python-support -->
+PortaKit requires Python 3.11 or later.
+<!-- /policy:python-support -->
+
 - Preserve the one-file implementation plus adjacent `catalog.json` and the four-command MVP.
 - Use GitHub releases with a source archive first if a release is approved; PyPI packaging needs a separate decision (the script depends on a sibling catalog).
 - Do **not** tag, publish, or auto-release while any gate below is unverified.
@@ -18,7 +23,7 @@ This is a **manual gate**, not an automated publish workflow. A green unit-test 
 
 ## Gate A: deterministic regression suite (required)
 
-1. The [Windows tests workflow](../.github/workflows/windows-tests.yml) must pass for both Python 3.11 and Python 3.14 at the **actual candidate commit**.
+1. The [Windows tests workflow](../.github/workflows/windows-tests.yml) must pass for every Python version in its matrix at the **actual candidate commit**.
 2. The job runs `python -I -m unittest discover -s tests -v`, using synthetic archives and injected downloaders. No real downloads are performed in CI.
 3. Confirm the test runner's final success summary (the test count may grow); do not infer success from the presence of a workflow or 173 test methods alone.
 4. Confirm the CLI `--json list` output and `--help` contract from the workflow.

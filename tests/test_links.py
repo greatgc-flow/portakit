@@ -65,11 +65,11 @@ class TempFileTests(fixtures.InstallWorkspace):
         outside = self.base / "outside"
         outside.mkdir()
         (outside / "keep.txt").write_text("precious")
-        stage = self.root / ".portakit-stage-demo.tmp"
+        stage = self.root / pk.INSTALLER_STAGE_TEMPLATE.format("demo")
         (stage / "inner").mkdir(parents=True)
         (stage / "inner/stale.txt").write_text("stale")
         self.junction(stage / "link", outside)
-        (self.root / ".portakit-dl-demo.tmp").write_bytes(b"partial")
+        (self.root / pk.download_name("demo")).write_bytes(b"partial")
         (self.root / ".portakit-state.abc123.tmp").write_text("{")
         (self.root / ".portakit-other.tmp").mkdir()
         (self.root / "notes.tmp").write_text("not ours")
@@ -77,7 +77,7 @@ class TempFileTests(fixtures.InstallWorkspace):
         self.write_catalog([entry(sha256=hashlib.sha256(payload).hexdigest())])
         code, _ = self.call("install", "demo", downloader=lambda url, dest: dest.write_bytes(payload))
         self.assertEqual(code, 0)
-        self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+        self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
         self.assertEqual((outside / "keep.txt").read_text(), "precious")
         self.assertEqual((self.root / "notes.tmp").read_text(), "not ours")
         self.assertFalse((self.root / "demo/inner").exists())
@@ -91,7 +91,7 @@ class RootLinkTests(fixtures.Workspace):
         self.write_catalog([entry()])
         self.outside = self.base / "outside"
         self.outside.mkdir()
-        (self.outside / ".portakit-state.json").write_text("{}")
+        (self.outside / pk.STATE_NAME).write_text("{}")
         (self.outside / ".portakit-keep.tmp").write_text("precious")
 
     def assert_root_rejected(self):
@@ -162,7 +162,7 @@ class LinkRuleTests(fixtures.InstallWorkspace):
 
     def assert_reparse_backup_rejected_before_recovery(self, cli):
         previous = self.installed()
-        dest, old = self.root / "demo", self.root / "demo.old"
+        dest, old = self.root / "demo", self.root / pk.backup_name("demo")
         shutil.rmtree(dest)
         self.junction(old, self.outside)
         tool, _ = self.package("2")
@@ -207,7 +207,7 @@ class LinkRuleTests(fixtures.InstallWorkspace):
             pk.install(tool, self.root, download)
         self.assertEqual(caught.exception.code, "state")
         self.assert_outside_intact()
-        self.assertFalse((self.root / ".portakit-state.json").exists())
+        self.assertFalse((self.root / pk.STATE_NAME).exists())
 
     def test_remove_with_junction_at_dest_unlinks_without_following(self):
         self.link_at_dest()
@@ -228,7 +228,7 @@ class LinkRuleTests(fixtures.InstallWorkspace):
         self.junction(self.root / "demo/linked", self.outside)
         tool, download = self.package("2")
         pk.update(tool, self.root, download)
-        self.assertFalse((self.root / "demo.old").exists())
+        self.assertFalse((self.root / pk.backup_name("demo")).exists())
         self.assert_outside_intact()
 
     def test_remove_tree_unlinks_a_junction_and_nested_junctions(self):
@@ -296,7 +296,7 @@ class LinkAccessTests(fixtures.InstallWorkspace):
         self.assertIn("reparse", str(caught.exception).lower())
 
     def test_read_state_rejects_file_links_even_when_dangling(self):
-        path = self.root / ".portakit-state.json"
+        path = self.root / pk.STATE_NAME
         for exists in (False, True):
             if exists:
                 path.write_text("{}")
@@ -306,7 +306,7 @@ class LinkAccessTests(fixtures.InstallWorkspace):
                     pk.read_state(self.root)
 
     def test_write_state_rejects_target_link_without_replacing_it(self):
-        path = self.root / ".portakit-state.json"
+        path = self.root / pk.STATE_NAME
         path.write_bytes(b"precious")
         with self.reparse(path), self.rejected():
             pk.write_state(self.root, {})
@@ -320,11 +320,11 @@ class LinkAccessTests(fixtures.InstallWorkspace):
                 self.reparse(temporary), self.rejected():
             pk.write_state(self.root, {})
         self.assertEqual(temporary.read_bytes(), b"precious")
-        self.assertFalse((self.root / ".portakit-state.json").exists())
+        self.assertFalse((self.root / pk.STATE_NAME).exists())
 
     def test_cli_rejects_lock_link_before_opening_it(self):
         self.write_catalog([fixtures.entry()])
-        path = self.root / ".portakit-lock"
+        path = self.root / pk.ROOT_LOCK_NAME
         path.write_bytes(b"precious")
         with self.reparse(path), mock.patch.object(pk.os, "open", wraps=os.open) as opened:
             code, result = self.call("remove", "demo")
@@ -339,11 +339,11 @@ class LinkAccessTests(fixtures.InstallWorkspace):
             code, result = self.call("list")
         self.assertEqual((code, result["error"]["code"] if result["error"] else None),
                          (5, "state"))
-        self.assertFalse((self.root / ".portakit-lock").exists())
+        self.assertFalse((self.root / pk.ROOT_LOCK_NAME).exists())
 
     def test_cleanup_unlinks_top_level_temp_file_links(self):
-        for name in (".portakit-state.fixed.tmp", ".portakit-dl-demo.tmp",
-                     ".portakit-stage-demo.tmp"):
+        for name in (".portakit-state.fixed.tmp", pk.download_name("demo"),
+                     pk.INSTALLER_STAGE_TEMPLATE.format("demo")):
             path = self.root / name
             path.write_bytes(b"precious")
             with self.subTest(name=name), self.reparse(path):
@@ -396,7 +396,7 @@ class LinkAccessTests(fixtures.InstallWorkspace):
 
     def test_deploy_rejects_link_temps_before_removal_or_download(self):
         tool, download = self.package()
-        for name in (".portakit-dl-demo.tmp", ".portakit-stage-demo.tmp"):
+        for name in (pk.download_name("demo"), pk.INSTALLER_STAGE_TEMPLATE.format("demo")):
             path = self.root / name
             path.write_bytes(b"precious")
             with self.subTest(name=name), self.reparse(path), self.rejected():
@@ -418,8 +418,8 @@ class AncestorLinkAccessTests(fixtures.InstallWorkspace):
         precious.write_bytes(b"precious")
         untouched = self.root / "notes.tmp"
         untouched.write_bytes(b"keep")
-        names = (".portakit-state.fixed.tmp", ".portakit-dl-demo.tmp",
-                 ".portakit-stage-demo.tmp")
+        names = (".portakit-state.fixed.tmp", pk.download_name("demo"),
+                 pk.INSTALLER_STAGE_TEMPLATE.format("demo"))
         for name in names:
             self.junction(self.root / name, self.outside)
         pk.cleanup_temps(self.root)

@@ -162,7 +162,7 @@ def status_of(tool, root, state):
     """Installed/stale/unmanaged; never change state during planning."""
     name, dest = tool["id"], tool["dest"]
     install = root / dest
-    backup = root / (dest + ".old")
+    backup = root / core.backup_name(dest)
     core.check_links(install)
     core.check_links(backup)
     if os.path.lexists(backup):
@@ -264,7 +264,7 @@ class Evidence:
 class BatchLock:
     """Second byte-0 lock serializes entire category runs, not just individual tools."""
     def __init__(self, root):
-        self.path = root / ".portakit-toolset-lock"
+        self.path = root / core.TOOLSET_LOCK_NAME
         self.fd = None
 
     def __enter__(self):
@@ -370,10 +370,10 @@ def apply(plan, recommended, log, runner=None, *, offline_dir=None,
 
     runner is a test-only injected subprocess.run-compatible callback.
     Per-child timeout is configurable for slow offline devices. stdout/stderr
-    are each limited to 256KiB on the real execution path.
+    are each limited to bounded.MAX_CAPTURE bytes on the real execution path.
     """
     if type(child_timeout) is not int or not 1 <= child_timeout <= bounded.MAX_TIMEOUT:
-        raise ToolsetError("child_timeout must be an integer in 1..3600 seconds")
+        raise ToolsetError(f"child_timeout must be an integer in 1..{bounded.MAX_TIMEOUT} seconds")
     if offline_dir == "":
         raise ToolsetError("Offline directory must not be empty")
     root = Path(plan["root"])
@@ -476,7 +476,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("command", choices=("list", "plan", "apply"))
     parser.add_argument("toolsets", nargs="*", help="category or profile IDs")
-    parser.add_argument("--root", default="portable")
+    parser.add_argument("--root", default=core.DEFAULT_ROOT)
     parser.add_argument("--manifest", default=str(MANIFEST))
     parser.add_argument("--include", action="append", default=[], metavar="ID")
     parser.add_argument("--exclude", action="append", default=[], metavar="ID")
@@ -488,7 +488,8 @@ def main(argv=None):
                         help="required acknowledgement for apply; never for plan/list")
     parser.add_argument("--log-file", help="new log path for apply; must not exist")
     parser.add_argument("--child-timeout", type=int, metavar="SECONDS",
-                        help="apply only; per-tool core installer timeout 1..3600 (default: 600)")
+                        help=(f"apply only; per-tool core installer timeout 1..{bounded.MAX_TIMEOUT} "
+                              f"(default: {bounded.DEFAULT_TIMEOUT})"))
     args = parser.parse_args(argv)
     try:
         catalog = core.load_catalog(core.DEFAULT_CATALOG)
@@ -533,7 +534,7 @@ def main(argv=None):
             return 0
         plan.update(include=args.include, exclude=args.exclude, manifest=args.manifest)
         root = Path(plan["root"])
-        log = args.log_file or str(root / ".portakit-evidence" /
+        log = args.log_file or str(root / core.EVIDENCE_DIR /
                  ("toolsets-" + datetime.now().strftime("%Y%m%d-%H%M%S")
                   + "-" + uuid.uuid4().hex[:8] + ".log"))
         result = apply(plan, args.recommended, log, offline_dir=args.offline_dir,

@@ -5,11 +5,20 @@ on:
   # Real-asset smoke on relevant PRs or by manual dispatch; no push/release job.
   pull_request:
     paths:
+      - .github/ci-policy.json
       - .github/workflows/live-windows-smoke.yml
-      - portakit.py
       - catalog.json
-      - toolsets.json
+      - portakit.py
+      - scripts/Run-WinMerge-Office4.ps1
+      - scripts/WinMerge-OfficeAcceptance.ps1
+      - scripts/WinMerge-RuntimeSmoke.ps1
+      - scripts/bounded_process.py
+      - scripts/managed_layout.py
+      - scripts/package_office_evidence.py
+      - scripts/sync_ci_policy.py
       - scripts/toolsets.py
+      - scripts/verify_office_evidence.py
+      - toolsets.json
 
 permissions:
   contents: read
@@ -29,6 +38,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.11'
+
+      - name: Read managed layout names
+        shell: pwsh
+        run: |
+          $layout = @(python -I scripts/managed_layout.py state evidence catalog)
+          if ($LASTEXITCODE -ne 0 -or $layout.Count -ne 3) { throw 'Cannot read managed layout' }
+          "PORTAKIT_STATE_NAME=$($layout[0])" >> $env:GITHUB_ENV
+          "PORTAKIT_EVIDENCE_DIR=$($layout[1])" >> $env:GITHUB_ENV
+          "PORTAKIT_CATALOG_NAME=$($layout[2])" >> $env:GITHUB_ENV
 
       - name: Download pinned assets, check bundled plugins, and remove
         shell: pwsh
@@ -79,7 +97,7 @@ jobs:
               if ($id -in @('notepad++', 'winmerge')) {
                 $marker = Join-Path $dir 'user-keep.txt'
                 Set-Content -LiteralPath $marker -Value 'keep' -Encoding ascii
-                $statePath = Join-Path $root '.portakit-state.json'
+                $statePath = Join-Path $root $env:PORTAKIT_STATE_NAME
                 $beforeHash = (Get-FileHash -LiteralPath $statePath -Algorithm SHA256).Hash
                 $confOutput = python -I portakit.py --json --root "$root" configure $id
                 if ($LASTEXITCODE -ne 0) { throw "$id configure failed: $confOutput" }
@@ -266,13 +284,13 @@ jobs:
             if (-not (Test-Path -LiteralPath (Join-Path (Join-Path $root 'jq') 'jq.exe') -PathType Leaf)) {
               throw 'Toolset jq executable missing'
             }
-            $installedHash = (Get-FileHash -LiteralPath (Join-Path $root '.portakit-state.json') -Algorithm SHA256).Hash
+            $installedHash = (Get-FileHash -LiteralPath (Join-Path $root $env:PORTAKIT_STATE_NAME) -Algorithm SHA256).Hash
             python -I scripts/toolsets.py apply data --root "$root" --yes
             if ($LASTEXITCODE -ne 0) { throw 'Toolset idempotent reapply failed' }
-            if ((Get-FileHash -LiteralPath (Join-Path $root '.portakit-state.json') -Algorithm SHA256).Hash -ne $installedHash) {
+            if ((Get-FileHash -LiteralPath (Join-Path $root $env:PORTAKIT_STATE_NAME) -Algorithm SHA256).Hash -ne $installedHash) {
               throw 'Toolset reapply changed current pin state'
             }
-            if (@(Get-ChildItem -LiteralPath (Join-Path $root '.portakit-evidence') -Filter 'toolsets-*.log').Count -lt 2) {
+            if (@(Get-ChildItem -LiteralPath (Join-Path $root $env:PORTAKIT_EVIDENCE_DIR) -Filter 'toolsets-*.log').Count -lt 2) {
               throw 'Toolset install/reapply console evidence logs missing'
             }
             # Verify the 8 newly pinned tiny Windows official ZIP assets end to end.
@@ -316,10 +334,10 @@ jobs:
               }
               Write-Host "PINNED SHA + OFFLINE EXECUTABLE PASS: $($tool.Id): $observedVersion"
             }
-            $hashBefore = (Get-FileHash -LiteralPath (Join-Path $root '.portakit-state.json') -Algorithm SHA256).Hash
+            $hashBefore = (Get-FileHash -LiteralPath (Join-Path $root $env:PORTAKIT_STATE_NAME) -Algorithm SHA256).Hash
             python -I scripts/toolsets.py apply lightweight --root "$root" --yes
             if ($LASTEXITCODE -ne 0 -or
-                $hashBefore -ne (Get-FileHash -LiteralPath (Join-Path $root '.portakit-state.json') -Algorithm SHA256).Hash) {
+                $hashBefore -ne (Get-FileHash -LiteralPath (Join-Path $root $env:PORTAKIT_STATE_NAME) -Algorithm SHA256).Hash) {
               throw 'Lightweight re-apply changed state or failed'
             }
             foreach ($tool in $tiny) {
@@ -330,7 +348,7 @@ jobs:
             # install them from local original files, never through a downloader.
             $approved = Join-Path $root 'approved-original-assets'
             New-Item -ItemType Directory -Path $approved -Force | Out-Null
-            $pinList = @(Get-Content -LiteralPath 'catalog.json' -Raw | ConvertFrom-Json).tools
+            $pinList = @(Get-Content -LiteralPath $env:PORTAKIT_CATALOG_NAME -Raw | ConvertFrom-Json).tools
             $newIds = @('7zr', '7zip', 'everything', 'grepwin', 'miller', 'dasel')
             foreach ($id in $newIds) {
               $pin = @($pinList | Where-Object { $_.id -eq $id })[0]
@@ -429,10 +447,10 @@ jobs:
             & $fullSeven t $testArchive | Out-Null
             if ($LASTEXITCODE -ne 0) { throw 'Full portable 7-Zip ZIP integrity test failed' }
             Write-Host 'FULL 7-ZIP: ZIP create/test, GUI files present, vendor installer NOT RUN'
-            $bundleHash = (Get-FileHash -LiteralPath (Join-Path $root '.portakit-state.json') -Algorithm SHA256).Hash
+            $bundleHash = (Get-FileHash -LiteralPath (Join-Path $root $env:PORTAKIT_STATE_NAME) -Algorithm SHA256).Hash
             python -I scripts/toolsets.py apply portable-productivity --root "$root" --yes --offline-dir "$approved"
             if ($LASTEXITCODE -ne 0 -or
-                (Get-FileHash -LiteralPath (Join-Path $root '.portakit-state.json') -Algorithm SHA256).Hash -ne $bundleHash) {
+                (Get-FileHash -LiteralPath (Join-Path $root $env:PORTAKIT_STATE_NAME) -Algorithm SHA256).Hash -ne $bundleHash) {
               throw 'Second-wave offline reapply did not preserve exact managed state'
             }
             foreach ($id in $newIds) {
@@ -441,7 +459,7 @@ jobs:
             }
             python -I portakit.py --root "$root" remove jq
             if ($LASTEXITCODE -ne 0) { throw 'Toolset jq cleanup failed' }
-            $state = Get-Content -LiteralPath (Join-Path $root '.portakit-state.json') -Raw | ConvertFrom-Json -AsHashtable
+            $state = Get-Content -LiteralPath (Join-Path $root $env:PORTAKIT_STATE_NAME) -Raw | ConvertFrom-Json -AsHashtable
             if ($state.Count -ne 0) { throw "State not empty after removals: $($state.Keys -join ',')" }
             Write-Host 'Live SHA-256 verified archive checks and non-GUI smoke passed'
           }

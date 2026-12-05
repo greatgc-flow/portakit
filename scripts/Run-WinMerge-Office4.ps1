@@ -9,7 +9,7 @@
   Invoke the Office acceptance using separate powershell.exe to isolate exit 2.
   Keeps all evidence locally; never uploads or publishes it.
 .PARAMETER Root
-  PortaKit-managed root. Default is ../portable relative to this script's repo.
+  PortaKit-managed root. The default managed directory is relative to this script's repo.
 .PARAMETER EvidenceDir
   Must not exist. Default: ../office4-evidence-<unique timestamp>.
 .PARAMETER ProbeOnly
@@ -33,13 +33,11 @@ param(
 $ErrorActionPreference = "Stop"
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = Split-Path -Parent $scriptDir
-if ($Root -eq "") { $Root = Join-Path $repo "portable" }
 if ($EvidenceDir -eq "") {
     $stamp = (Get-Date -Format "yyyyMMdd-HHmmss")
     $suffix = [Guid]::NewGuid().ToString("N").Substring(0,8)
     $EvidenceDir = Join-Path $repo ("office4-evidence-" + $stamp + "-" + $suffix)
 }
-$rootPath = [System.IO.Path]::GetFullPath($Root)
 $evidencePath = [System.IO.Path]::GetFullPath($EvidenceDir)
 $zipPath = $evidencePath + ".zip"
 $transcriptPath = $evidencePath + ".runner.log"
@@ -57,6 +55,10 @@ try {
     }
     Start-Transcript -Path $transcriptPath -Force | Out-Null
     $transcript = $true
+    $layout = @(& $Python "-I" (Join-Path $scriptDir "managed_layout.py") "root" "state")
+    if ($LASTEXITCODE -ne 0 -or $layout.Count -ne 2) { throw "Unable to read the PortaKit managed layout" }
+    if ($Root -eq "") { $Root = [IO.Path]::Combine($repo, $layout[0]) }
+    $rootPath = [System.IO.Path]::GetFullPath($Root)
     Write-Host "PORTAKIT OFFICE4 - local acceptance runner"
     Write-Host "REPO: $repo"
     Write-Host "ROOT: $rootPath"
@@ -69,7 +71,7 @@ try {
         throw "portakit.py not found: $toolPath"
     }
     $exe = Join-Path (Join-Path $rootPath "winmerge") "WinMergeU.exe"
-    $statePath = Join-Path $rootPath ".portakit-state.json"
+    $statePath = Join-Path $rootPath $layout[1]
     if ((Test-Path -LiteralPath $statePath) -or (Test-Path -LiteralPath $exe)) {
         Write-Host "CONFIGURE: managed WinMerge only; stale catalog pins require manual update"
         & $Python "-I" $toolPath "--root" $rootPath "configure" "winmerge"

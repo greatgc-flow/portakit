@@ -104,7 +104,7 @@ def emit(report, output=None):
 def run(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--kit", required=True, help="validated personal JSON v2")
-    parser.add_argument("--root", default="portable", help="existing managed root")
+    parser.add_argument("--root", default=kit.core.DEFAULT_ROOT, help="existing managed root")
     parser.add_argument("--out", help="new local JSON + mirrored .log (optional)")
     args = parser.parse_args(argv)
     try:

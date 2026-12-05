@@ -77,7 +77,17 @@ def inventory():
         raise KitError("Research intake malformed")
     owners = {name: domain for domain, group in categories.items()
               for name in group["tools"]}
-    known = {}
+    annotations = rows.get("catalogAnnotations")
+    if not isinstance(annotations, dict) or set(annotations) - set(pins):
+        raise KitError("Research annotations must refer to pinned catalog tools")
+    if any(not isinstance(row, dict) or {"id", "primary", "admission"} & row.keys()
+           for row in annotations.values()):
+        raise KitError("Catalog annotations must not define tool ownership or admission")
+    known = {
+        ident: {"id": ident, "name": annotations.get(ident, {}).get("name", ident),
+                "primary": owners[ident], "admission": "PINNED_CATALOG"}
+        for ident in pins
+    }
     for row in rows["tools"]:
         if not isinstance(row, dict) or not isinstance(row.get("id"), str):
             raise KitError("Malformed canonical research item")
@@ -85,16 +95,10 @@ def inventory():
         if ident in known or row.get("primary") not in categories:
             raise KitError("Duplicate or unclassified canonical tool: " + ident)
         adm = row.get("admission")
-        if adm not in ("PINNED_CATALOG", "OS_BUILTIN", "RESEARCH_ONLY"):
-            raise KitError("Unknown admission: " + ident)
-        if (ident in pins) != (adm == "PINNED_CATALOG"):
-            raise KitError("Catalog/research drift: " + ident)
-        if ident in pins and owners.get(ident) != row["primary"]:
-            raise KitError("Pin primary ownership mismatch: " + ident)
+        if adm not in ("OS_BUILTIN", "RESEARCH_ONLY"):
+            raise KitError("Unknown research admission: " + ident)
         known[ident] = {"id": ident, "name": row["name"],
                         "primary": row["primary"], "admission": adm}
-    if set(pins) != {x for x in known if known[x]["admission"] == "PINNED_CATALOG"}:
-        raise KitError("Research missing one or more pinned catalog tools")
     for row in incoming["records"]:
         if not isinstance(row, dict) or not isinstance(row.get("id"), str):
             raise KitError("Malformed additional research item")
@@ -456,7 +460,7 @@ def run(argv=None):
         p = sub.add_parser(cmd, help=("read-only preview" if cmd == "plan" else
                                       "explicit opt-in apply using existing SHA-pinned engine"))
         p.add_argument("--kit", required=True)
-        p.add_argument("--root", default="portable")
+        p.add_argument("--root", default=core.DEFAULT_ROOT)
         if cmd == "build":
             p.add_argument("--yes", action="store_true", help="mandatory install consent")
             p.add_argument("--skip-pending", action="store_true",
@@ -508,7 +512,7 @@ def run(argv=None):
         if any(x["status"].startswith("blocked-") for x in plan["tools"]):
             raise KitError("Blocked installed state/pin/destination; no changes made")
         log = (args.log_file or
-               str(Path(plan["root"]) / ".portakit-evidence" /
+               str(Path(plan["root"]) / core.EVIDENCE_DIR /
                    ("personal-" + datetime.now().strftime("%Y%m%d-%H%M%S") +
                     "-" + uuid.uuid4().hex[:8] + ".log")))
         if not plan["tools"]:

@@ -19,12 +19,22 @@ function Get-AegisLocalPath {
     return $full
 }
 
-function Assert-AegisPlainPath {
+function Get-AegisPathAttributes {
     param([string]$Path)
+    return [IO.File]::GetAttributes($Path)
+}
+
+function Assert-AegisPlainPath {
+    param([string]$Path,[string]$TrustedParent='')
     $cursor=Get-AegisLocalPath $Path
-    while (-not [string]::IsNullOrEmpty($cursor)) {
+    if ($TrustedParent -ne '') {
+        $TrustedParent=Get-AegisLocalPath $TrustedParent
+        $prefix=$TrustedParent.TrimEnd([char[]]@([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar))+[IO.Path]::DirectorySeparatorChar
+        if (-not $cursor.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) { throw 'Path must be below its trusted parent.' }
+    }
+    while (-not [string]::IsNullOrEmpty($cursor) -and -not [string]::Equals($cursor,$TrustedParent,[StringComparison]::OrdinalIgnoreCase)) {
         try {
-            $attributes=[IO.File]::GetAttributes($cursor)
+            $attributes=Get-AegisPathAttributes $cursor
             if (($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Symbolic links, junctions and reparse paths are not supported.' }
         } catch [IO.FileNotFoundException] { } catch [IO.DirectoryNotFoundException] { }
         $parent=[IO.Path]::GetDirectoryName($cursor)

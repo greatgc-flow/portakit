@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import my_toolkit as kit  # noqa: E402
 import offline_assets as source_assets  # noqa: E402
 
-STATE_NAME = ".portakit-plugin-state.json"
+STATE_NAME = kit.core.PLUGIN_STATE_NAME
 MAX_PINNED = 8
 MAX_PLUGIN_FILES = 4096
 MAX_PLUGIN_LEVELS = 32
@@ -359,8 +359,8 @@ def apply(saved, pins, root, archive_dir, *, skip_pending=False, evidence):
                 evidence.emit("SKIP: " + item["id"] + " already managed")
                 continue
             nonce = uuid.uuid4().hex
-            staging = root / (".portakit-plugin-stage-" + nonce)
-            local_archive = root / (".portakit-plugin-archive-" + nonce + ".tmp")
+            staging = root / (kit.core.PLUGIN_STAGE_PREFIX + nonce)
+            local_archive = root / (kit.core.PLUGIN_ARCHIVE_PREFIX + nonce + kit.core.INSTALLER_TEMP_SUFFIX)
             kit.core.check_links(staging)
             kit.core.check_links(local_archive)
             destination = kit.core.safe_path(root, host["dest"] + "/" + pin["dest"],
@@ -412,7 +412,7 @@ def run(argv=None):
     for command in ("plan", "verify", "apply"):
         p = sub.add_parser(command)
         p.add_argument("--kit", required=True)
-        p.add_argument("--root", default="portable")
+        p.add_argument("--root", default=kit.core.DEFAULT_ROOT)
         if command in ("verify", "apply"):
             p.add_argument("--offline-dir", required=(command == "verify"),
                            help=("Original vendor ZIP directory: mandatory for "
@@ -448,11 +448,11 @@ def run(argv=None):
             return 0
         if not args.yes or not args.policy_approved:
             raise PluginDeployError("apply requires --yes AND --policy-approved")
-        path = (args.log_file or str(Path(args.root) / ".portakit-evidence" /
+        path = (args.log_file or str(Path(args.root) / kit.core.EVIDENCE_DIR /
                 ("editor-plugins-" + uuid.uuid4().hex + ".log")))
         # Never let evidence creation alter a managed editor/plugin directory.
         # Reuse the core installer's pre-write guard: inside the install root,
-        # only the dedicated .portakit-evidence folder is safe.
+        # use the dedicated evidence directory.
         kit.core.check_evidence_location(path, args.root, "install")
         with kit.sets.Evidence(path) as log:
             log.emit("OPERATION: offline pinned editor plugins")

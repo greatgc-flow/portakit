@@ -104,10 +104,10 @@ class InstallWorkspace(Workspace):
     def installed(self):
         tool, download = self.package()
         pk.install(tool, self.root, download)
-        return (self.root / ".portakit-state.json").read_bytes()
+        return (self.root / pk.STATE_NAME).read_bytes()
 
     def state_bytes(self):
-        return (self.root / ".portakit-state.json").read_bytes()
+        return (self.root / pk.STATE_NAME).read_bytes()
 
 
 class ExtractWorkspace(Workspace):
@@ -124,8 +124,8 @@ class ArchiveWorkspace(InstallWorkspace):
             pk.install(tool, self.root, lambda url, dest: dest.write_bytes(payload))
         self.assertEqual(caught.exception.code, "archive")
         self.assertFalse((self.root / "demo").exists())
-        self.assertFalse((self.root / ".portakit-state.json").exists())
-        self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+        self.assertFalse((self.root / pk.STATE_NAME).exists())
+        self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
 
 
 class FilesystemWorkspace(InstallWorkspace):
@@ -172,7 +172,7 @@ def remove_tree(path):
     real_remove(path)
     name = Path(path).name
     if ((step == "remove_dest" and name == "demo")
-            or (step == "remove_old" and name == "demo.old")):
+            or (step == "remove_old" and name == pk.backup_name("demo"))):
         os._exit(42)
 
 pk.remove_tree = remove_tree
@@ -188,7 +188,7 @@ class LockMixin:
     @contextlib.contextmanager
     def held_lock(self):
         self.root.mkdir(parents=True, exist_ok=True)
-        proc = subprocess.Popen([sys.executable, "-I", "-c", HOLD_LOCK, str(self.root / ".portakit-lock")],
+        proc = subprocess.Popen([sys.executable, "-I", "-c", HOLD_LOCK, str(self.root / pk.ROOT_LOCK_NAME)],
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         try:
             self.assertEqual(proc.stdout.readline().strip(), "ready")

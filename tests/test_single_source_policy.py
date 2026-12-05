@@ -92,14 +92,15 @@ class PublishedPolicyTests(unittest.TestCase):
         smoke = live.scenarios(pins, categories, profiles)
         item_keys = {key for name, items in smoke.items() if name != "office"
                      for item in items for key in item}
-        allowed = {"smoke": set(smoke), "pin": item_keys, "tool": item_keys,
-                   "office": set(smoke["office"])}
+        allowed = {"smoke": set(smoke), "office": set(smoke["office"]),
+                   **dict.fromkeys(("pin", "tool", "item", "wm", "newBins"), item_keys)}
         source = (ROOT / ci.LIVE_WORKFLOW).read_text(encoding="utf-8")
-        used = re.findall(r"\$(smoke|pin|tool|office)\.(\w+)", source)
+        used = re.findall(r"\$(" + "|".join(allowed) + r")\.(\w+)\b", source)
         self.assertTrue(used)
         for variable, key in used:
             with self.subTest(variable=variable, key=key):
-                self.assertIn(key, allowed[variable])
+                # Count is the PowerShell array property, not a policy key.
+                self.assertIn(key, allowed[variable] | {"Count"})
 
     def test_live_smoke_checks_actual_files_and_command_output(self):
         source = (ROOT / ci.LIVE_WORKFLOW).read_text(encoding="utf-8")

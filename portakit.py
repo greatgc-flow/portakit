@@ -614,8 +614,30 @@ def cleanup_own_output(path, identity, *, strict=False):
     try:
         check_links(candidate)
         current = candidate.stat()
-        if stat.S_ISREG(current.st_mode) and created_output_identity(current) == identity:
-            candidate.unlink()
+        if not stat.S_ISREG(current.st_mode) or created_output_identity(current) != identity:
+            return
+        # Move the directory entry first, then verify what the rename actually moved.
+        parked = candidate.with_name(f"{INSTALLER_TEMP_PREFIX}cleanup-{uuid.uuid4().hex}")
+        os.rename(candidate, parked)
+        deleted = False
+        try:
+            check_links(parked)
+            current = parked.lstat()
+            if stat.S_ISREG(current.st_mode) and created_output_identity(current) == identity:
+                parked.unlink()
+                deleted = True
+        finally:
+            if not deleted:
+                try:
+                    if os.name == "nt":
+                        os.rename(parked, candidate)
+                    else:
+                        # A POSIX rename could overwrite a new file at candidate.
+                        os.link(parked, candidate, follow_symlinks=False)
+                        parked.unlink()
+                except FileExistsError:
+                    # Keep the parked file if another writer claimed its old name.
+                    pass
     except (FileNotFoundError, PortakitError):
         pass
     except OSError:
@@ -878,10 +900,10 @@ def recover_backup(dest, old, both_exist):
 @contextmanager
 def staged_commit(root, stage, dest, old, identifier):
     """Promote a prepared stage and commit its receipt before deleting the backup."""
-    moved_old = False
+    moved_old = committed = False
 
     def promote(state, *, require_dest=False):
-        nonlocal moved_old
+        nonlocal moved_old, committed
         staged = False
         try:
             if require_dest or os.path.lexists(dest):
@@ -890,13 +912,14 @@ def staged_commit(root, stage, dest, old, identifier):
             rename(stage, dest)
             staged = True
             write_state(root, state)
+            committed = True
         except BaseException:
             rollback(dest, old, staged, moved_old)
             raise
 
     # Callers finish their own temporary cleanup before we remove the backup.
     yield promote
-    if moved_old:
+    if moved_old and committed:
         try:
             remove_tree(old)
         except OSError:
@@ -1073,9 +1096,11 @@ class Win32ByteLock:
         fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_BINARY)
         try:
             msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-        except OSError as exc:
+        except BaseException as exc:
             os.close(fd)
-            raise self.busy_error() from exc
+            if isinstance(exc, OSError):
+                raise self.busy_error() from exc
+            raise
         self.fd = fd
         return self
 

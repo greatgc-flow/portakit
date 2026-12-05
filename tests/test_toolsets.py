@@ -59,6 +59,16 @@ class ToolsetTests(unittest.TestCase):
                     pass
             close.assert_called_once_with(batch_lock.fd)
 
+    def test_interrupted_lock_acquisition_closes_the_handle(self):
+        self.root.mkdir()
+        core = toolsets.core
+        with mock.patch.object(core.msvcrt, "locking", side_effect=KeyboardInterrupt) as locking, \
+                mock.patch.object(core.os, "close", wraps=core.os.close) as close:
+            with self.assertRaises(KeyboardInterrupt):
+                with core.RootLock(self.root):
+                    self.fail("interrupted lock was acquired")
+            close.assert_called_once_with(locking.call_args.args[0])
+
     def plan(self, names, include=(), exclude=()):
         return toolsets.create_plan(names, include, exclude, self.root, self.manifest)
 

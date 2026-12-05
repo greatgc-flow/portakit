@@ -257,9 +257,12 @@ class ConfigureRecommendedTests(fx.InstallWorkspace):
         old = self.root / pk.backup_name(tool["dest"])
         before = self.state_bytes()
         dest.rename(old)
-        with mock.patch.object(pk, "write_state") as write:
+        renames = []
+        with self.patch_rename(lambda source, target: renames.append((source, target))), \
+                mock.patch.object(pk, "write_state") as write:
             result = pk.configure(tool, self.root, download)
         self.assertFalse(result["changed"])
+        self.assertEqual(renames, [(old, dest)])
         write.assert_not_called()
         self.assertTrue(dest.is_dir())
         self.assertFalse(old.exists())

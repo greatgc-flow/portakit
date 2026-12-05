@@ -672,6 +672,26 @@ class StateFileTests(fixtures.InstallWorkspace):
         [temporary] = self.root.glob(pk.INSTALLER_TEMP_GLOB)
         self.assertEqual(temporary.read_bytes(), b"keep foreign bytes")
 
+    def test_output_replaced_after_identity_validation_survives_cleanup(self):
+        candidate = self.root / "output.json"
+        candidate.write_bytes(b"original")
+        replacement = self.base / "replacement"
+        replacement.write_bytes(b"foreign")
+        identify = pk.created_output_identity
+        identity = identify(candidate.stat())
+
+        def replace_after_check(info):
+            checked = identify(info)
+            if checked == identity:
+                os.replace(replacement, candidate)
+            return checked
+
+        with mock.patch.object(pk, "created_output_identity", replace_after_check):
+            pk.cleanup_own_output(candidate, identity)
+
+        self.assertEqual(candidate.read_bytes(), b"foreign")
+        self.assertEqual(list(self.root.iterdir()), [candidate])
+
     def test_isolated_cli_launches_from_another_directory(self):
         result = subprocess.run([sys.executable, "-I", str(Path(pk.__file__).resolve()),
                                  "--json", "list"], cwd=self.base, capture_output=True, text=True)
@@ -680,6 +700,27 @@ class StateFileTests(fixtures.InstallWorkspace):
 
 
 class SwapTests(fixtures.InstallWorkspace):
+    def test_caught_rollback_failure_keeps_the_only_original_backup(self):
+        previous = self.installed()
+        dest = self.root / "demo"
+        old = self.root / pk.backup_name("demo")
+        stage = self.root / pk.INSTALLER_STAGE_TEMPLATE.format("demo")
+        stage.mkdir()
+
+        def fail_restore(source, target):
+            if (source, target) == (old, dest):
+                raise PermissionError("backup cannot be restored")
+
+        with self.patch_rename(fail_restore), \
+                mock.patch.object(pk, "write_state", side_effect=OSError("receipt write failed")):
+            with pk.staged_commit(self.root, stage, dest, old, "demo") as promote:
+                with self.assertRaisesRegex(pk.PortakitError, "Rollback failed"):
+                    promote({})
+
+        self.assertFalse(dest.exists())
+        self.assertEqual((old / "demo.exe").read_bytes(), b"1")
+        self.assertEqual(self.state_bytes(), previous)
+
     def test_install_stage_promotion_failure_leaves_no_receipt_or_destination(self):
         tool, download = self.package()
         self.write_catalog([tool])

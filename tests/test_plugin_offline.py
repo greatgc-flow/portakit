@@ -143,7 +143,18 @@ class OfflinePluginTests(unittest.TestCase):
 
     def test_normal_installs_only_selected_plugin_in_existing_host(self):
         host = self.make_host()
-        out = self.evidence_apply()
+        core = plugins.kit.core
+        acquired = []
+        enter = core.Win32ByteLock.__enter__
+
+        def record_lock(lock):
+            entered = enter(lock)
+            acquired.append(lock.path.name)
+            return entered
+
+        with mock.patch.object(core.Win32ByteLock, "__enter__", record_lock):
+            out = self.evidence_apply()
+        self.assertEqual(acquired, [core.TOOLSET_LOCK_NAME, core.ROOT_LOCK_NAME])
         self.assertIn("INSTALLED: compareplus", out)
         self.assertEqual((host / "plugins/ComparePlus/ComparePlus.dll").read_bytes(),
                          b"fake-dll-bytes-no-execution")

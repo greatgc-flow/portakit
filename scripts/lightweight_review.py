@@ -2,7 +2,7 @@
 
 Uses source-only, dated public release metadata. Never downloads, executes,
 installs, or certifies vendor binaries or corporate licensing/EDR approval.
-Research-only is invariant; not a pathway to auto-promotion into catalog.json.
+Research-only is invariant; not a pathway to auto-promotion into the installation catalog.
 """
 import argparse
 import json
@@ -19,7 +19,7 @@ import my_toolkit as kit  # noqa: E402
 import report_evidence as evidence_io  # noqa: E402
 
 LEDGER = HERE / "research" / "LIGHTWEIGHT_CANDIDATES_20261031.json"
-EXTRACTOR_FORMATS = frozenset(("zip", "exe", "sfx7z"))
+EXTRACTOR_FORMATS = frozenset(kit.core.ARTIFACT_FORMATS)
 NOTICE = ("RESEARCH ONLY: release metadata is not a locally verified file, "
           "publisher signature, enterprise license/transfer/EDR approval, "
           "offline runtime smoke, or permission to install.")

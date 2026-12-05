@@ -40,6 +40,9 @@ A successful run is **FUNCTIONAL_PASS_ONLY**, with operator-local EXE SHA-256 fi
 
 **Cross-evidence rule:** A `PASS` record must have `stderrBytes=0` as well as zero exit and complete output. The read-only `verify_csv_evidence.py` rejects a `PASS` report claiming nonzero stderr; a `STDERR_REVIEW` record is internally consistent only with zero exit, nonempty bounded stderr, and overall `BLOCKED`. Historic evidence with warnings previously labeled `PASS` must be reviewed anew; this source rule is not a claim that either vendor actually emitted a warning.
 
+Plan mode reads the checked-in xan research ledger to label its sample commands.
+Keep the ledger with the script when copying the source tree for offline use.
+
 <!-- policy:csv-bounds -->
 `--rows` accepts 1–100,000 (default 10,000). `--timeout-sec` accepts 1–120 seconds (default 20). Each stream keeps up to 256 KiB plus an overflow marker byte.
 <!-- /policy:csv-bounds -->
@@ -75,7 +78,7 @@ security approvals exist.
 ## Boundaries and follow-up
 
 - **In scope, verified by isolated headless CI:** consent and Windows gates, direct-path validation, 4-case command contract, Unicode/quoted CSV parsing, output and timeouts, drift and workspace checks, no overwrite, deterministic local evidence. CI uses **fake vendor responses, synthetic EXE placeholders and short Python-only subprocesses** to validate live stdout/stderr caps and timeouts; it never launches xan or Miller vendor programs.
-- **Separate reality gates, not yet verified:** original xan 0.61.0 Windows x64 ZIP SHA from locally obtained original; expanded size; real Miller/xan exe identity and version; actual Windows offline console correctness; 100k+ rows, BOM, UTF-16, deliberately malformed CSV, numerically typed sorting/grouping, concurrent/memory-heavy operations; CPU/RAM/disk and repeated cold/warm run metrics; unapproved network writes; all bundled OSS notices, company approval, EDR and transfer/redistribution rights.
+- **Separate reality gates, not yet verified:** Windows x64 ZIP SHA for the selected xan release from a locally obtained original; expanded size; real Miller/xan exe identity and version; actual Windows offline console correctness; 100k+ rows, BOM, UTF-16, deliberately malformed CSV, numerically typed sorting/grouping, concurrent/memory-heavy operations; CPU/RAM/disk and repeated cold/warm run metrics; unapproved network writes; all bundled OSS notices, company approval, EDR and transfer/redistribution rights.
 - **Acceptance/feedback:** [PortaKit Issue #25](https://github.com/greatgc-flow/portakit/issues/25) stays OPEN until **independent real original + enterprise acceptance evidence**. This source-only PR is implementation and headless test evidence, not a field pass or Issue closure. If a real test differs, record the exact binary SHA, scope, host, result, and next action there without posting enterprise-sensitive data.
 - **Very Simple decision:** One optional module; read-only plan as the default; one explicitly authorized run path; fixed, well-sourced commands instead of generic user-defined shell execution, benchmarking DSL, new provider layer or catalog promotions. External binary execution is a stronger reality gate than structural checks, never conflated with them.
 

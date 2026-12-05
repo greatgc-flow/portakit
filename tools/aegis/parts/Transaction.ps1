@@ -562,7 +562,7 @@ function Invoke-AegisController {
             } else {
                 if ($timer.ElapsedMilliseconds -ge $options.TotalTimeoutMs) { $report.Status='BlockedBudget';return $report }
                 $global:AegisLayoutProfile=$candidate
-                $journal=@{SchemaVersion=4;Entries=@();CreatedUtc=[DateTime]::UtcNow.ToString('o');TopologySignature=$run.TopologySignature}
+                $journal=@{SchemaVersion=(Get-AegisUndoSchemaVersion);Entries=@();CreatedUtc=[DateTime]::UtcNow.ToString('o');TopologySignature=$run.TopologySignature}
                 $entries=New-Object System.Collections.ArrayList
                 $applyPlans=@($plans | Sort-Object @{Expression={[int]$_.Window.Tier};Descending=$true},@{Expression={[int]$_.Window.GroupPriority};Descending=$true},@{Expression={[int]$_.Window.Priority};Descending=$true},@{Expression={[int]$_.Window.LayoutOrder}},@{Expression={[string]$_.Id}})
                 $stopWriting=$false

@@ -9,7 +9,13 @@ import json
 import os
 from pathlib import Path
 import stat
+import sys
 import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+from office_evidence_format import FORMAT, MANIFEST, SIDECAR_SUFFIX, STATUSES
 
 
 def refuse_reparse(path):
@@ -35,10 +41,10 @@ def digest_file(path):
 def package_evidence(evidence, target, status):
     evidence = Path(evidence).absolute()
     target = Path(target).absolute()
-    checksum = target.with_name(target.name + ".sha256.txt")
+    checksum = target.with_name(target.name + SIDECAR_SUFFIX)
     if not evidence.is_dir():
         raise ValueError("EvidenceDir must exist and be a directory")
-    if status not in (0, 1, 2):
+    if status not in STATUSES:
         raise ValueError("Only exit status 0, 1 or 2 is valid")
     for item in (target, checksum):
         if os.path.lexists(item):
@@ -59,16 +65,16 @@ def package_evidence(evidence, target, status):
             if not src.is_file():
                 raise ValueError("Unexpected non-file in evidence: " + str(src))
             relative = src.relative_to(evidence).as_posix()
-            if relative.casefold() == "manifest.json":
+            if relative.casefold() == MANIFEST:
                 raise ValueError("EvidenceDir already has manifest.json; use a fresh folder")
             sha, size = digest_file(src)
             records.append((relative, src, sha, size))
     records.sort(key=lambda x: x[0])
     if not records:
         raise ValueError("EvidenceDir contains no files")
-    summary = {0: "PASS", 1: "FAIL", 2: "NOT_VERIFIED"}[status]
+    summary = STATUSES[status]
     manifest = {
-        "format": "portakit-office-evidence-v1",
+        "format": FORMAT,
         "office_runtime": summary,
         "script_exit_code": status,
         "note": "PASS requires semantic Office reports; NOT_VERIFIED is not a pass",
@@ -85,7 +91,7 @@ def package_evidence(evidence, target, status):
             with zipfile.ZipFile(binary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
                 for name, src, _, _ in records:
                     archive.write(src, arcname=name)
-                archive.writestr("manifest.json", json.dumps(
+                archive.writestr(MANIFEST, json.dumps(
                     manifest, ensure_ascii=True, indent=2) + "\n")
         sha, _ = digest_file(target)
         with checksum.open("x", encoding="utf-8") as text:

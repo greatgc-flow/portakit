@@ -293,6 +293,20 @@ try {
             Assert-ServerCase ($ConfirmPreference -eq 'Low') 'Caller confirmation preference changed.'
         }
     }
+    Invoke-ServerCase 'SC21' 'Default local input cap remains two MiB' {
+        $path=Join-Path $serverCaseRoot 'input-size-fixture'
+        foreach ($bytes in @(2097151,2097152,2097153)) {
+            $stream=[IO.File]::Create($path)
+            try { $stream.SetLength($bytes) } finally { $stream.Close() }
+            $accepted=$true
+            try { [void](Resolve-AegisServerLocalPath $path $true) }
+            catch {
+                if ($_.Exception.Message -ne 'LocalFileSizeLimitExceeded') { throw }
+                $accepted=$false
+            }
+            Assert-ServerCase ($accepted -eq ($bytes -le 2097152)) ('Wrong collector input limit: '+$bytes)
+        }
+    }
     $serverFailed=@($serverCaseResults | Where-Object {$_.Status -eq 'FAIL'}).Count
     $serverCaseReport=@{
         Suite='Aegis server collector development harness';Scope='Private stub orchestration and unsupported-host public branch; no Windows API calls.'

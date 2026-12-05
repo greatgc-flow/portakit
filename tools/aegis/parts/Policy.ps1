@@ -34,31 +34,49 @@ function Copy-AegisData {
     return $Value
 }
 
+# Default and controller range, with overrides for direct planner/native calls.
+$script:AegisOptionPolicy=@{
+    Margin=@{Default=8; Controller=@(0,128)}
+    Gap=@{Default=8; Controller=@(0,128)}
+    QueryTimeoutMs=@{Default=50; Controller=@(1,250); Native=@(1,5000)}
+    MoveTimeoutMs=@{Default=800; Controller=@(1,10000)}
+    PollMs=@{Default=80; Controller=@(20,1000)}
+    TotalTimeoutMs=@{Default=10000; Controller=@(100,60000); Native=@(1,120000)}
+    PlanningTimeoutMs=@{Default=1500; Controller=@(10,10000); Planner=@(1,120000)}
+    Tolerance=@{Default=2; Controller=@(0,8)}
+    MaxWindows=@{Default=64; Controller=@(1,128); Planner=@(1,256); Native=@(1,512)}
+    MaxEnumeratedWindows=@{Default=2048; Controller=@(1,8192); Native=@(1,16384)}
+    MaxCandidates=@{Default=12; Controller=@(1,32)}
+    MaxObservations=@{Default=256; Controller=@(1,2048)}
+    MaxMutations=@{Default=64; Controller=@(1,128)}
+}
+
+function Get-AegisOptionDefaults {
+    return @{Mode='Grid'; MonitorScope='EachMonitor'; Weights=@{3=50;2=32;1=18}}
+}
+
+function Get-AegisRuleFields {
+    return @('Id','ProcessName','ClassName','Title','Tier','GroupId','Priority','GroupPriority','GroupWeight','SizeMode','Width','Height','Include')
+}
+
+function Get-AegisProfileSchemaVersion { return 4 }
+function Get-AegisUndoSchemaVersion { return 4 }
+
 function New-AegisOptions {
     param([hashtable]$Overrides=@{})
     if ($null -eq $Overrides) { $Overrides=@{} }
-    $o=@{
-        Mode='Grid'; MonitorScope='EachMonitor'; Margin=8; Gap=8
-        Weights=@{3=50;2=32;1=18}
-        QueryTimeoutMs=50; MoveTimeoutMs=800; PollMs=80; TotalTimeoutMs=10000
-        PlanningTimeoutMs=1500; Tolerance=2; MaxWindows=64; MaxEnumeratedWindows=2048
-        MaxCandidates=12; MaxObservations=256; MaxMutations=64
-    }
+    $policy=$script:AegisOptionPolicy
+    $o=Get-AegisOptionDefaults
+    foreach ($key in $policy.Keys) { $o[$key]=$policy[$key].Default }
     foreach ($key in $Overrides.Keys) {
         if (-not $o.ContainsKey($key)) { throw ('Unknown option: '+$key) }
         $o[$key]=$Overrides[$key]
     }
     if ($o.Mode -ne 'Grid') { throw 'Operational v4 supports nonoverlapping Grid only.' }
     if (@('EachMonitor','CurrentMonitor') -notcontains $o.MonitorScope) { throw 'Invalid MonitorScope.' }
-    $ranges=@{
-        Margin=@(0,128);Gap=@(0,128)
-        QueryTimeoutMs=@(1,250);MoveTimeoutMs=@(1,10000);PollMs=@(20,1000)
-        TotalTimeoutMs=@(100,60000);PlanningTimeoutMs=@(10,10000);Tolerance=@(0,8)
-        MaxWindows=@(1,128);MaxEnumeratedWindows=@(1,8192);MaxCandidates=@(1,32)
-        MaxObservations=@(1,2048);MaxMutations=@(1,128)
-    }
-    foreach ($key in $ranges.Keys) {
-        if (-not (Test-AegisIntegerValue $o[$key] $ranges[$key][0] $ranges[$key][1])) { throw ('Invalid option: '+$key) }
+    foreach ($key in $policy.Keys) {
+        $range=$policy[$key].Controller
+        if (-not (Test-AegisIntegerValue $o[$key] $range[0] $range[1])) { throw ('Invalid option: '+$key) }
         $o[$key]=[int][double]$o[$key]
     }
     if ($o.Weights -isnot [hashtable]) { throw 'Weights must be a hashtable.' }
@@ -156,8 +174,8 @@ function Get-AegisEligibility {
 }
 
 function Test-AegisRectMatch {
-    param($Actual,$Target,[int]$Tolerance=2,[bool]$CheckSize=$true)
-    if ($null -eq $Actual -or $null -eq $Target -or $Tolerance -lt 0 -or $Tolerance -gt 8) { return $false }
+    param($Actual,$Target,[int]$Tolerance=$script:AegisOptionPolicy.Tolerance.Default,[bool]$CheckSize=$true)
+    if ($null -eq $Actual -or $null -eq $Target -or $Tolerance -lt 0 -or $Tolerance -gt $script:AegisOptionPolicy.Tolerance.Controller[1]) { return $false }
     $keys=@('Left','Top'); if ($CheckSize) { $keys+=@('Width','Height') }
     foreach ($key in $keys) {
         $a=Get-AegisValue $Actual $key $null; $b=Get-AegisValue $Target $key $null

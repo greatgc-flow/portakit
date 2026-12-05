@@ -1,12 +1,20 @@
 ﻿#requires -version 2.0
 <#
 Manual same-host Aegis menu. No background polling or automatic arrangement.
-The default data folder is the sibling aegis-data directory, outside the tool.
+The default data folder sits beside the tool directory.
 Use -DataDirectory for another approved local folder. Existing data is preserved.
 Library loads functions only for development checks; it does not run the menu.
 #>
 param([string]$DataDirectory='', [switch]$Library)
 
+# BEGIN generated package names
+$script:AegisDataName='aegis-data'
+$script:AegisConfigName='Aegis.Processes.csv'
+$script:AegisProfilesName='profiles'
+$script:AegisEngineName='Aegis.ps1'
+# END generated package names
+
+# The engine and menu share path checks, including the engine's trusted-parent option.
 # BEGIN shared user path checks
 function Get-AegisLocalPath {
     param([string]$Path)
@@ -79,7 +87,7 @@ function Assert-AegisConsoleInput {
 function Get-AegisMenuDataDirectory {
     param([string]$PackageDirectory,[string]$Requested='')
     $package=Get-AegisLocalPath $PackageDirectory
-    if ([string]::IsNullOrEmpty($Requested)) { $Requested=[IO.Path]::Combine([IO.Path]::GetDirectoryName($package),'aegis-data') }
+    if ([string]::IsNullOrEmpty($Requested)) { $Requested=[IO.Path]::Combine([IO.Path]::GetDirectoryName($package),$script:AegisDataName) }
     $data=Get-AegisLocalPath $Requested
     Assert-AegisUserPath $package $data
     if ([IO.File]::Exists($data)) { throw 'DataDirectory is a file.' }
@@ -89,9 +97,9 @@ function Get-AegisMenuDataDirectory {
 function Initialize-AegisMenuData {
     param([string]$PackageDirectory,[string]$Requested='')
     $data=Get-AegisMenuDataDirectory $PackageDirectory $Requested
-    $template=[IO.Path]::Combine($PackageDirectory,'Aegis.Processes.csv')
-    $config=[IO.Path]::Combine($data,'Aegis.Processes.csv')
-    $profiles=[IO.Path]::Combine($data,'profiles')
+    $template=[IO.Path]::Combine($PackageDirectory,$script:AegisConfigName)
+    $config=[IO.Path]::Combine($data,$script:AegisConfigName)
+    $profiles=[IO.Path]::Combine($data,$script:AegisProfilesName)
     foreach ($path in @($template,$config,$profiles)) { Assert-AegisPlainPath $path }
     if (-not [IO.File]::Exists($template) -or (New-Object IO.FileInfo $template).Length -gt 262144) { throw 'The packaged CSV template is missing or too large.' }
     if ([IO.Directory]::Exists($config) -or [IO.File]::Exists($profiles)) { throw 'User data file/directory types do not match the expected layout.' }
@@ -142,9 +150,9 @@ function Test-AegisMenuPending {
 function New-AegisMenuSession {
     param([string]$PackageDirectory,[string]$Requested='', [scriptblock]$EngineInvoker=$null,[scriptblock]$EditorInvoker=$null)
     $package=Get-AegisLocalPath $PackageDirectory
-    $engine=[IO.Path]::Combine($package,'Aegis.ps1')
+    $engine=[IO.Path]::Combine($package,$script:AegisEngineName)
     Assert-AegisPlainPath $engine
-    if (-not [IO.File]::Exists($engine)) { throw 'Aegis.ps1 is missing beside the menu.' }
+    if (-not [IO.File]::Exists($engine)) { throw ($script:AegisEngineName+' is missing beside the menu.') }
     $data=Initialize-AegisMenuData $package $Requested
     if ($null -eq $EngineInvoker) { $EngineInvoker={param($Path,$Parameters) & $Path @Parameters} }
     if ($null -eq $EditorInvoker) {

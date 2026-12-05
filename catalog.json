@@ -222,8 +222,8 @@
     {
       "id": "aegis",
       "version": "4.1.0-ps2",
-      "url": "https://raw.githubusercontent.com/greatgc-flow/portakit/beb4109657b6f7a7c2861aba48bc769e935bf6bd/assets/aegis/Aegis-4.1.0-ps2.zip",
-      "sha256": "8515c5d8c83e9b72d3d1823ab0237ed95ddd000bb3fed4667d8546baa48427da",
+      "url": "https://raw.githubusercontent.com/greatgc-flow/portakit/81397b551e3135afb747ef8bca741e30300b6c9a/assets/aegis/Aegis-4.1.0-ps2.zip",
+      "sha256": "26f955a833ebbb6b0e32c685deb35355c293e0b3fb0c68ffbfd8d11bbc77e2dc",
       "artifact": "zip",
       "dest": "aegis",
       "preserveOnUpdate": []

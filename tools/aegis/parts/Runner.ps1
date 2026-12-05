@@ -14,7 +14,7 @@
     if ($rows.Count -gt 40) { Write-Host '전체 창별 결과: $global:AegisLastResult.Items' }
     foreach ($warning in @($Report.Warnings)) { Write-Warning ([string]$warning) }
     if ($Report.Status -eq 'BlockedPending') { Write-Host '이동 요청의 완료가 확인되지 않아 후속 변경을 보류했습니다. Inspect로 다시 확인하세요. 취소·자동 롤백은 수행하지 않습니다.' }
-    if ($Report.ProfileRevision -eq 0 -and @($Report.Items | Where-Object {$_.Status -eq 'Planned'}).Count -eq 0) { Write-Host '설정 예: -ConfigPath .\Aegis.Processes.csv. 허용한 프로세스의 보이는 일반 창만 대상입니다.' }
+    if ($Report.ProfileRevision -eq 0 -and @($Report.Items | Where-Object {$_.Status -eq 'Planned'}).Count -eq 0) { Write-Host '설정 예: -ConfigPath .\@CONFIG@. 허용한 프로세스의 보이는 일반 창만 대상입니다.' }
 }
 
 function Get-AegisSharedMoveDirectory {
@@ -37,13 +37,13 @@ function Assert-AegisSharedMovePlainPath {
     param([string]$Path)
     # Trust the OS-selected profile location, including relocation junctions.
     # Custom library paths still receive the full ancestor check.
-    $path=Get-AegisLocalPath $Path
+    $full=Get-AegisLocalPath $Path
     $directory=Get-AegisSharedMoveDirectory
     $prefix=$directory+[IO.Path]::DirectorySeparatorChar
-    if ($directory -ne '' -and $path.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) {
-        Assert-AegisPlainPath $path ([IO.Path]::GetDirectoryName($directory))
+    if ($directory -ne '' -and $full.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) {
+        Assert-AegisPlainPath $full ([IO.Path]::GetDirectoryName($directory))
     } else {
-        Assert-AegisPlainPath $path
+        Assert-AegisPlainPath $full
     }
 }
 

@@ -684,6 +684,7 @@
     },
     {
       "id": "jsontools-npp",
+      "catalogPluginId": "jsontools",
       "name": "JsonTools",
       "host": "notepad++",
       "stage": "ALREADY_PINNED_PLUGIN_AS_OPTION",

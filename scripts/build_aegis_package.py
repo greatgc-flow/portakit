@@ -18,15 +18,12 @@ import zipfile
 
 
 REPO = Path(__file__).resolve().parents[1]
-RUNTIME_FILES = (
-    "Aegis.ps1", "Aegis.Processes.csv", "Aegis.Menu.ps1",
-    "Start-Aegis.cmd", "README_ko.txt", "LICENSE.txt",
-)
+sys.path.insert(0, str(REPO / "tools" / "aegis"))
+from dev_build import VERSION
+from package_layout import CHECKSUMS, ENGINE, RUNTIME_FILES, release_name
+
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_TOTAL_BYTES = 8 * 1024 * 1024
-VERSION = re.compile(
-    r"function\s+Get-AegisVersion\s*\{\s*return\s+'"
-    r"([0-9]+\.[0-9]+\.[0-9]+-ps2)'\s*\}")
 BANNER = re.compile(r"^Aegis ([0-9]+\.[0-9]+\.[0-9]+-ps2) \|", re.M)
 
 
@@ -80,7 +77,7 @@ def build_package(source):
     payload = {name: runtime_bytes(source / name) for name in RUNTIME_FILES}
     if sum(map(len, payload.values())) > MAX_TOTAL_BYTES:
         raise PackageError("Runtime payload exceeds the package size bound")
-    engine = payload["Aegis.ps1"].decode("utf-8-sig")
+    engine = payload[ENGINE].decode("utf-8-sig")
     versions, banners = VERSION.findall(engine), BANNER.findall(engine)
     if len(versions) != 1 or banners != versions:
         raise PackageError("Engine version function and banner must agree exactly")
@@ -89,11 +86,11 @@ def build_package(source):
         hashlib.sha256(payload[name]).hexdigest() + "  " + name + "\r\n"
         for name in sorted(payload)
     ).encode("ascii")
-    payload["SHA256SUMS.txt"] = manifest
+    payload[CHECKSUMS] = manifest
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_STORED) as archive:
         for name in sorted(payload):
-            info = zipfile.ZipInfo("Aegis-" + version + "/" + name,
+            info = zipfile.ZipInfo(release_name(version) + "/" + name,
                                    date_time=(1980, 1, 1, 0, 0, 0))
             info.create_system = 3
             info.external_attr = 0o100644 << 16
@@ -137,7 +134,7 @@ def main(argv=None):
     try:
         version, data = build_package(args.source_dir)
         output = (args.output or REPO / "assets" / "aegis" /
-                  ("Aegis-" + version + ".zip")).absolute()
+                  (release_name(version) + ".zip")).absolute()
         check_links(output)
         if output.suffix.lower() != ".zip" or output.resolve().is_relative_to(args.source_dir.resolve()):
             raise PackageError("Output must be a ZIP outside the runtime source directory")

@@ -18,6 +18,48 @@ function Case-LV([string]$Id,[string]$Name,[scriptblock]$Body) {
     try { & $Body; [void]$script:layoutResults.Add(@{Id=$Id;Name=$Name;Status='PASS';Detail=''}) }
     catch { [void]$script:layoutResults.Add(@{Id=$Id;Name=$Name;Status='FAIL';Detail=$_.Exception.Message}) }
 }
+Case-LV 'CapacityOptions' 'Controller and planner keep separate window limits' {
+    foreach ($value in @(127,128,129)) {
+        $accepted=$true
+        try { [void](New-AegisOptions @{MaxWindows=$value}) } catch { $accepted=$false }
+        Assert-LV ($accepted -eq ($value -le 128)) ('Controller MaxWindows: '+$value)
+    }
+    foreach ($value in @(255,256,257)) {
+        $accepted=$true
+        try { [void](New-AegisLayoutPlan @() @{Left=0;Top=0;Width=800;Height=600} @{MaxWindows=$value}) }
+        catch {
+            if ($_.Exception.Message -ne 'OutOfRange: MaxWindows') { throw }
+            $accepted=$false
+        }
+        Assert-LV ($accepted -eq ($value -le 256)) ('Planner MaxWindows: '+$value)
+    }
+}
+
+Case-LV 'ControllerNumericPolicy' 'Controller defaults and independent range boundaries' {
+    $expected=@{
+        Margin=@(8,0,128);Gap=@(8,0,128)
+        QueryTimeoutMs=@(50,1,250);MoveTimeoutMs=@(800,1,10000);PollMs=@(80,20,1000)
+        TotalTimeoutMs=@(10000,100,60000);PlanningTimeoutMs=@(1500,10,10000);Tolerance=@(2,0,8)
+        MaxWindows=@(64,1,128);MaxEnumeratedWindows=@(2048,1,8192);MaxCandidates=@(12,1,32)
+        MaxObservations=@(256,1,2048);MaxMutations=@(64,1,128)
+    }
+    $defaults=New-AegisOptions
+    foreach ($key in $expected.Keys) {
+        $default,$min,$max=$expected[$key]
+        Assert-LV ($defaults[$key] -eq $default) ('Wrong default: '+$key)
+        foreach ($value in @(($min-1),$min,($min+1),($max-1),$max,($max+1))) {
+            $override=@{};$override[$key]=$value
+            $accepted=$true
+            try { [void](New-AegisOptions $override) }
+            catch {
+                if ($_.Exception.Message -ne ('Invalid option: '+$key)) { throw }
+                $accepted=$false
+            }
+            Assert-LV ($accepted -eq ($value -ge $min -and $value -le $max)) ($key+': '+$value)
+        }
+    }
+}
+
 function CheckGeometry-LV($Plan,$Area,[int]$Expected) {
     Assert-LV ($Plan.Complete) 'Plan incomplete'
     Assert-LV (@($Plan.Items).Count -eq $Expected) 'Result count mismatch'

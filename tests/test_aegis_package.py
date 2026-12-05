@@ -28,13 +28,13 @@ class AegisPackageTests(unittest.TestCase):
             if name.endswith(".ps1"):
                 text = "#requires -version 2.0\r\n# fixture\r\n"
                 if name == "Aegis.ps1":
-                    text += ("<#\r\nAegis 4.1.0-ps2 | Test fixture.\r\n#>\r\n"
-                             "function Get-AegisVersion { return '4.1.0-ps2' }\r\n")
+                    text += ("<#\r\nAegis 9.8.7-ps2 | Test fixture.\r\n#>\r\n"
+                             "function Get-AegisVersion { return '9.8.7-ps2' }\r\n")
                 data = b"\xef\xbb\xbf" + text.encode("utf-8")
             else:
                 data = b"fixture\r\n"
             (self.source / name).write_bytes(data)
-        self.output = self.root / "assets" / "Aegis-4.1.0-ps2.zip"
+        self.output = self.root / "assets" / "Aegis-9.8.7-ps2.zip"
 
     def invoke(self, *args):
         out, err = io.StringIO(), io.StringIO()
@@ -101,7 +101,7 @@ class AegisPackageTests(unittest.TestCase):
 
     def test_version_function_and_banner_must_match(self):
         path = self.source / "Aegis.ps1"
-        path.write_bytes(path.read_bytes().replace(b"Aegis 4.1.0-ps2 |", b"Aegis 4.1.1-ps2 |"))
+        path.write_bytes(path.read_bytes().replace(b"Aegis 9.8.7-ps2 |", b"Aegis 9.8.8-ps2 |"))
         with self.assertRaisesRegex(package.PackageError, "version"):
             package.build_package(self.source)
 
@@ -135,7 +135,7 @@ class AegisPackageTests(unittest.TestCase):
 class RepositoryAegisPackageTests(unittest.TestCase):
     def test_committed_asset_matches_runtime_source_exactly(self):
         version, data = package.build_package(REPO / "tools" / "aegis")
-        package.check_archive(REPO / "assets" / "aegis" / ("Aegis-" + version + ".zip"), data)
+        package.check_archive(REPO / "assets" / "aegis" / (package.release_name(version) + ".zip"), data)
 
 
 if __name__ == "__main__":

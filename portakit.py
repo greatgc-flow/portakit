@@ -56,6 +56,20 @@ MAX_SFX_EXPANDED_BYTES = 64 * 1024 * 1024
 SFX_LIST_TIMEOUT_SECONDS = 30
 SFX_EXTRACT_TIMEOUT_SECONDS = 60
 EXIT_CODES = dict(ok=0, usage=1, catalog=2, fetch=3, archive=4, state=5, busy=6)
+EXIT_MEANINGS = {
+    "ok": "Success, including no-op update",
+    "usage": "Bad arguments or unknown install ID",
+    "catalog": "Invalid catalog",
+    "fetch": "Network, HTTP, size cap or SHA-256 mismatch",
+    "archive": "Corrupt or unsupported archive, unsafe path, link or duplicate",
+    "state": "Invalid receipt or managed destination, or filesystem failure",
+    "busy": "Lock held or sharing violation while renaming or deleting a destination",
+}
+ARTIFACT_FORMATS = ("zip", "exe", "sfx7z")
+SFX_TOOL_ID = "7zip"
+SFX_PREREQUISITE_ID = "7zr"
+# The SFX trust gate owns this name; tool_executables.py must agree (drift test).
+SFX_PREREQUISITE_EXE = "7zr.exe"
 DEVICE_NAME = re.compile(r"(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?")
 
 
@@ -65,6 +79,10 @@ def backup_name(dest):
 
 def download_name(identifier):
     return INSTALLER_TEMP_PREFIX + "dl-" + identifier + INSTALLER_TEMP_SUFFIX
+
+
+def recommended_download_name(identifier, index):
+    return download_name(f"{identifier}-rec-{index}")
 
 
 def state_temp_name(nonce):
@@ -237,9 +255,9 @@ def load_catalog(path):
             raise PortakitError("catalog", f"url: {exc}") from exc
         if not re.fullmatch(r"[a-fA-F0-9]{64}", tool["sha256"]):
             raise PortakitError("catalog", "sha256: expected 64 hex digits (placeholders are rejected)")
-        if tool["artifact"] not in ("zip", "exe", "sfx7z"):
+        if tool["artifact"] not in ARTIFACT_FORMATS:
             raise PortakitError("catalog", "artifact: expected zip, exe or sfx7z")
-        if tool["artifact"] == "sfx7z" and tool["id"] != "7zip":
+        if tool["artifact"] == "sfx7z" and tool["id"] != SFX_TOOL_ID:
             raise PortakitError("catalog", "sfx7z: restricted to verified 7zip catalog ID")
         dest = check_dest(tool["dest"])
         if dest.lower() in destinations:
@@ -379,16 +397,16 @@ def trusted_sfx_extractor(root):
     """Only execute a fully-pinned, byte-reverified, PortaKit-managed 7zr.exe."""
     root = Path(root)
     catalog = load_catalog(DEFAULT_CATALOG)
-    if "7zr" not in catalog:
+    if SFX_PREREQUISITE_ID not in catalog:
         raise PortakitError("archive", "sfx7z: no pinned 7zr tool available")
-    pin = catalog["7zr"]
-    installed = read_state(root).get("7zr")
+    pin = catalog[SFX_PREREQUISITE_ID]
+    installed = read_state(root).get(SFX_PREREQUISITE_ID)
     if (not isinstance(installed, dict) or
             installed.get("version") != pin["version"] or
             installed.get("sha256") != pin["sha256"] or
             installed.get("dest") != pin["dest"]):
         raise PortakitError("archive", "sfx7z: install the matching pinned 7zr first")
-    exe = safe_path(root, pin["dest"] + "/7zr.exe", "7zr executable", "archive")
+    exe = safe_path(root, pin["dest"] + "/" + SFX_PREREQUISITE_EXE, "7zr executable", "archive")
     if not exe.is_file():
         raise PortakitError("archive", "sfx7z: missing managed 7zr.exe")
     with exe.open("rb") as handle:
@@ -756,7 +774,7 @@ def stage_recommended(tool, stage, root, downloader, *, existing=False):
                                     "refusing to overwrite an existing plugin folder")
             raise PortakitError("state", f"recommended.plugins.dest: {destination} exists")
         changed = True
-        archive = root / download_name(f"{tool['id']}-rec-{index}")
+        archive = root / recommended_download_name(tool["id"], index)
         try:
             fetch_archive(plugin, archive, downloader)
             extract(archive, dict(id=plugin["id"], artifact="zip"), destination)

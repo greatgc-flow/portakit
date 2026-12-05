@@ -13,18 +13,22 @@ Aegis는 사용자가 지정한 프로세스의 창을 티어·그룹별로 배�
 
 현재 로그인한 사용자의 대화형 데스크톱을 대상으로 합니다. 서비스와 Session 0용 프로그램이 아닙니다. 관리자 권한 상승, PowerShell 2 기능 설치, 실행 정책 우회를 자동으로 수행하지 않습니다. 대상 PC의 승인된 PowerShell 호스트와 실행 정책을 사용합니다.
 
-이 버전은 `4.1.0-ps2`입니다. 버전명의 `ps2`는 호환 목표를 나타냅니다. **실제 Windows PowerShell 2 / CLR 2와 운영 앱에서의 통합 실행은 `NOT_RUN`**이며, 코드·알고리즘·모의 경계 검증과 구분합니다. 폐쇄망의 실측 자료를 반출하거나 제출할 필요는 없습니다.
+<!-- policy:aegis-release -->
+이 버전은 `4.1.0-ps2`입니다.
+<!-- /policy:aegis-release -->
+
+버전명의 `ps2`는 호환 목표를 나타냅니다. **실제 Windows PowerShell 2 / CLR 2와 운영 앱에서의 통합 실행은 `NOT_RUN`**이며, 코드·알고리즘·모의 경계 검증과 구분합니다. 폐쇄망의 실측 자료를 반출하거나 제출할 필요는 없습니다.
 
 ## 설치와 수동 실행
 
-폐쇄망에서는 승인된 반입 절차로 `Aegis-4.1.0-ps2.zip` 원본을 가져와 설치합니다. 다음 명령은 ZIP을 데이터로 읽고 카탈로그 SHA-256을 검증하며, Aegis를 실행하지 않습니다.
+폐쇄망에서는 승인된 반입 절차로 원본 ZIP을 가져와 설치합니다. PortaKit은 ZIP을 데이터로 읽고 카탈로그 SHA-256을 검증합니다.
 
+<!-- policy:aegis-install -->
 ```powershell
 python -I portakit.py --archive "D:\Approved\Aegis-4.1.0-ps2.zip" install aegis
-
-# 설치 후 사용자가 별도로 실행
 .\portable\aegis\Start-Aegis.cmd
 ```
+<!-- /policy:aegis-install -->
 
 네트워크 사용이 허용된 환경에서는 기존 `python -I portakit.py install aegis`도 사용할 수 있습니다. 다운로드 주소는 자체 버전 ZIP의 전체 Git 커밋 SHA를 포함하는 주소이고, 바이트 무결성은 별도의 카탈로그 SHA-256으로 확인합니다. 변경 가능한 브랜치 ZIP이나 `latest` 주소로 대체하지 않습니다. 현재 핀의 기준은 [catalog.json](../catalog.json)입니다.
 
@@ -37,10 +41,12 @@ Python을 사용할 수 없는 PS2 PC에서는 같은 ZIP을 승인된 위치에
 | 경로 | 내용 | 업데이트·제거 시 처리 |
 | --- | --- | --- |
 | `portable\aegis\` | 엔진, 메뉴, CSV 원본 예시, 설명서, 라이선스와 패키지 해시 목록 | PortaKit 관리 대상입니다. 업데이트로 교체되고 `remove aegis`로 삭제됩니다. |
-| `portable\aegis-data\Aegis.Processes.csv` | 실제 사용자 프로세스·티어·크기 규칙 | 메뉴가 처음 없을 때만 원본 예시를 복사합니다. 기존 파일을 덮어쓰지 않습니다. |
-| `portable\aegis-data\profiles\` | 사용자가 명시적으로 저장한 홈 프로필 | Aegis 설치·업데이트·제거 대상 밖에 두고 보존합니다. |
 
-첫 메뉴 실행으로 사용자 데이터 폴더를 준비한 후, **`aegis-data`의 CSV를 편집**하세요. 프로그램 폴더에 있는 CSV는 배포 원본입니다. 사용자 데이터 위치는 프로그램 폴더의 형제 폴더로 계산하므로 다른 PortaKit 루트에서도 같은 구조를 사용합니다.
+<!-- policy:aegis-storage -->
+메뉴는 형제 폴더 `aegis-data`에 사용자 규칙 `Aegis.Processes.csv`를 준비하고, 저장한 프로필을 `profiles/`에 보관합니다. 메뉴는 원본 예시를 처음 한 번만 복사하며, 업데이트와 제거는 사용자 데이터를 보존합니다.
+<!-- /policy:aegis-storage -->
+
+첫 메뉴 실행으로 사용자 데이터 폴더를 준비한 후, **사용자 데이터 폴더의 CSV를 편집**하세요. 프로그램 폴더에 있는 CSV는 배포 원본입니다. 사용자 데이터 위치는 프로그램 폴더의 형제 폴더로 계산하므로 다른 PortaKit 루트에서도 같은 구조를 사용합니다.
 
 별도 데이터 위치가 필요하면 다음처럼 명시할 수 있습니다.
 
@@ -87,6 +93,26 @@ CSV의 핵심 항목은 다음과 같습니다. 전체 열과 제한은 [엔진 
 
 `Inspect`에서 기록을 읽거나 확인할 수 없다고 나오면 창의 상태를 직접 확인합니다. 기록을 지우려면 메뉴에서 `X`를 선택하거나 독립 실행 엔진을 `-ResetPendingMove`와 함께 실행한 뒤 `RESET`을 입력합니다. 초기화는 기록 파일만 삭제합니다. 이미 OS에 전달된 이동 요청은 초기화 후에도 완료될 수 있습니다.
 
+## 옵션 기본값과 허용 범위
+
+<!-- policy:aegis-options -->
+| 옵션 | 기본값 | 컨트롤러 | 플래너 직접 호출 | 네이티브 직접 호출 |
+| --- | ---: | --- | --- | --- |
+| `Margin` | 8 | 0–128 | 0–128 | — |
+| `Gap` | 8 | 0–128 | 0–128 | — |
+| `QueryTimeoutMs` | 50 | 1–250 | — | 1–5000 |
+| `MoveTimeoutMs` | 800 | 1–10000 | — | — |
+| `PollMs` | 80 | 20–1000 | — | — |
+| `TotalTimeoutMs` | 10000 | 100–60000 | — | 1–120000 |
+| `PlanningTimeoutMs` | 1500 | 10–10000 | 1–120000 | — |
+| `Tolerance` | 2 | 0–8 | — | — |
+| `MaxWindows` | 64 | 1–128 | 1–256 | 1–512 |
+| `MaxEnumeratedWindows` | 2048 | 1–8192 | — | 1–16384 |
+| `MaxCandidates` | 12 | 1–32 | 1–32 | — |
+| `MaxObservations` | 256 | 1–2048 | — | — |
+| `MaxMutations` | 64 | 1–128 | — | — |
+<!-- /policy:aegis-options -->
+
 ## 최소화와 트레이 앱
 
 숨김·최소화·트레이 상태의 창을 Aegis가 임의로 복원하지 않습니다. 앱 자체의 정상 동작으로 창을 표시한 후 사용자가 `Return` 또는 `Arrange`를 실행합니다. 숨은 창의 홈 슬롯은 보존하며, 다른 창이 평상시 정렬에서 그 자리를 차지하지 않습니다.
@@ -109,13 +135,14 @@ CSV의 핵심 항목은 다음과 같습니다. 전체 열과 제한은 [엔진 
 
 ## 업데이트·제거와 검증 한계
 
-```powershell
-# 카탈로그와 승인된 ZIP이 같은 버전·해시이면 기존 설치는 변경 없음
-python -I portakit.py --archive "D:\Approved\Aegis-4.1.0-ps2.zip" update aegis
+카탈로그와 승인된 ZIP이 같은 버전·해시이면 기존 설치는 그대로 유지됩니다.
 
-# 프로그램만 제거; 형제 aegis-data 폴더는 유지
+<!-- policy:aegis-update -->
+```powershell
+python -I portakit.py --archive "D:\Approved\Aegis-4.1.0-ps2.zip" update aegis
 python -I portakit.py remove aegis
 ```
+<!-- /policy:aegis-update -->
 
 배포 ZIP은 허용된 런타임 파일만 담고, 개발용 분할 소스·테스트·이전 증적·사용자 데이터는 제외합니다. 설치 관리자는 기존 ZIP 추출·SHA 검증·상태 기록·업데이트/제거 경로를 그대로 사용합니다. 운영 앱 실행이나 창 이동을 설치 후크에 넣지 않습니다. 동일 핀 업데이트는 상태 기록과 설치 폴더 존재를 확인한 뒤 건너뛰므로, 이미 설치된 모든 파일의 무결성을 재검사하는 명령으로 해석하면 안 됩니다.
 

@@ -1,6 +1,6 @@
 ﻿#requires -version 2.0
 <#
-Aegis 4.1.0-ps2 | Interactive, allowlisted, geometry-only window arrangement.
+Aegis @VERSION@ | Interactive, allowlisted, geometry-only window arrangement.
 Default Inspect is read-only. Edit Aegis.Processes.csv, then Arrange explicitly.
 Arrange establishes homes once, then returns to them. Reflow changes the layout.
 Hidden/minimized/maximized windows keep their display state. No Z-order changes.

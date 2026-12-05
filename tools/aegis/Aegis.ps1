@@ -57,31 +57,49 @@ function Copy-AegisData {
     return $Value
 }
 
+# Default and controller range, with overrides for direct planner/native calls.
+$script:AegisOptionPolicy=@{
+    Margin=@{Default=8; Controller=@(0,128)}
+    Gap=@{Default=8; Controller=@(0,128)}
+    QueryTimeoutMs=@{Default=50; Controller=@(1,250); Native=@(1,5000)}
+    MoveTimeoutMs=@{Default=800; Controller=@(1,10000)}
+    PollMs=@{Default=80; Controller=@(20,1000)}
+    TotalTimeoutMs=@{Default=10000; Controller=@(100,60000); Native=@(1,120000)}
+    PlanningTimeoutMs=@{Default=1500; Controller=@(10,10000); Planner=@(1,120000)}
+    Tolerance=@{Default=2; Controller=@(0,8)}
+    MaxWindows=@{Default=64; Controller=@(1,128); Planner=@(1,256); Native=@(1,512)}
+    MaxEnumeratedWindows=@{Default=2048; Controller=@(1,8192); Native=@(1,16384)}
+    MaxCandidates=@{Default=12; Controller=@(1,32)}
+    MaxObservations=@{Default=256; Controller=@(1,2048)}
+    MaxMutations=@{Default=64; Controller=@(1,128)}
+}
+
+function Get-AegisOptionDefaults {
+    return @{Mode='Grid'; MonitorScope='EachMonitor'; Weights=@{3=50;2=32;1=18}}
+}
+
+function Get-AegisRuleFields {
+    return @('Id','ProcessName','ClassName','Title','Tier','GroupId','Priority','GroupPriority','GroupWeight','SizeMode','Width','Height','Include')
+}
+
+function Get-AegisProfileSchemaVersion { return 4 }
+function Get-AegisUndoSchemaVersion { return 4 }
+
 function New-AegisOptions {
     param([hashtable]$Overrides=@{})
     if ($null -eq $Overrides) { $Overrides=@{} }
-    $o=@{
-        Mode='Grid'; MonitorScope='EachMonitor'; Margin=8; Gap=8
-        Weights=@{3=50;2=32;1=18}
-        QueryTimeoutMs=50; MoveTimeoutMs=800; PollMs=80; TotalTimeoutMs=10000
-        PlanningTimeoutMs=1500; Tolerance=2; MaxWindows=64; MaxEnumeratedWindows=2048
-        MaxCandidates=12; MaxObservations=256; MaxMutations=64
-    }
+    $policy=$script:AegisOptionPolicy
+    $o=Get-AegisOptionDefaults
+    foreach ($key in $policy.Keys) { $o[$key]=$policy[$key].Default }
     foreach ($key in $Overrides.Keys) {
         if (-not $o.ContainsKey($key)) { throw ('Unknown option: '+$key) }
         $o[$key]=$Overrides[$key]
     }
     if ($o.Mode -ne 'Grid') { throw 'Operational v4 supports nonoverlapping Grid only.' }
     if (@('EachMonitor','CurrentMonitor') -notcontains $o.MonitorScope) { throw 'Invalid MonitorScope.' }
-    $ranges=@{
-        Margin=@(0,128);Gap=@(0,128)
-        QueryTimeoutMs=@(1,250);MoveTimeoutMs=@(1,10000);PollMs=@(20,1000)
-        TotalTimeoutMs=@(100,60000);PlanningTimeoutMs=@(10,10000);Tolerance=@(0,8)
-        MaxWindows=@(1,128);MaxEnumeratedWindows=@(1,8192);MaxCandidates=@(1,32)
-        MaxObservations=@(1,2048);MaxMutations=@(1,128)
-    }
-    foreach ($key in $ranges.Keys) {
-        if (-not (Test-AegisIntegerValue $o[$key] $ranges[$key][0] $ranges[$key][1])) { throw ('Invalid option: '+$key) }
+    foreach ($key in $policy.Keys) {
+        $range=$policy[$key].Controller
+        if (-not (Test-AegisIntegerValue $o[$key] $range[0] $range[1])) { throw ('Invalid option: '+$key) }
         $o[$key]=[int][double]$o[$key]
     }
     if ($o.Weights -isnot [hashtable]) { throw 'Weights must be a hashtable.' }
@@ -179,8 +197,8 @@ function Get-AegisEligibility {
 }
 
 function Test-AegisRectMatch {
-    param($Actual,$Target,[int]$Tolerance=2,[bool]$CheckSize=$true)
-    if ($null -eq $Actual -or $null -eq $Target -or $Tolerance -lt 0 -or $Tolerance -gt 8) { return $false }
+    param($Actual,$Target,[int]$Tolerance=$script:AegisOptionPolicy.Tolerance.Default,[bool]$CheckSize=$true)
+    if ($null -eq $Actual -or $null -eq $Target -or $Tolerance -lt 0 -or $Tolerance -gt $script:AegisOptionPolicy.Tolerance.Controller[1]) { return $false }
     $keys=@('Left','Top'); if ($CheckSize) { $keys+=@('Width','Height') }
     foreach ($key in $keys) {
         $a=Get-AegisValue $Actual $key $null; $b=Get-AegisValue $Target $key $null
@@ -239,7 +257,7 @@ function Get-AegisPolicyFingerprint {
 # Home geometry is separate from the current native window and one-batch Undo.
 function New-AegisProfile {
     param([object[]]$Rules,[hashtable]$Options,[string]$TopologySignature,[int]$Revision=1)
-    return @{SchemaVersion=4;Revision=$Revision;CreatedUtc=[DateTime]::UtcNow.ToString('o');TopologySignature=$TopologySignature;PolicyFingerprint=(Get-AegisPolicyFingerprint $Rules $Options);Rules=(Copy-AegisData $Rules);Options=(Copy-AegisData $Options);Slots=@();Zones=@()}
+    return @{SchemaVersion=(Get-AegisProfileSchemaVersion);Revision=$Revision;CreatedUtc=[DateTime]::UtcNow.ToString('o');TopologySignature=$TopologySignature;PolicyFingerprint=(Get-AegisPolicyFingerprint $Rules $Options);Rules=(Copy-AegisData $Rules);Options=(Copy-AegisData $Options);Slots=@();Zones=@()}
 }
 
 function Test-AegisRectsOverlap {
@@ -265,7 +283,8 @@ function Assert-AegisProfileText {
 
 function Test-AegisProfile {
     param([Alias('Profile')]$LayoutProfile)
-    if ($LayoutProfile -isnot [hashtable] -or -not (Test-AegisIntegerValue (Get-AegisValue $LayoutProfile 'SchemaVersion' $null) 4 4)) { throw 'Invalid profile schema.' }
+    $schema=Get-AegisProfileSchemaVersion
+    if ($LayoutProfile -isnot [hashtable] -or -not (Test-AegisIntegerValue (Get-AegisValue $LayoutProfile 'SchemaVersion' $null) $schema $schema)) { throw 'Invalid profile schema.' }
     foreach ($key in $LayoutProfile.Keys) {
         if (@('SchemaVersion','Revision','CreatedUtc','TopologySignature','PolicyFingerprint','Rules','Options','Slots','Zones') -notcontains $key) { throw ('Unknown profile field: '+$key) }
     }
@@ -473,7 +492,7 @@ function Test-AegisScope {
 function Get-AegisUndoSelection {
     param($State)
     if ($null -eq $State) { return @{Status='NoSnapshot';Entries=@()} }
-    if ($State -isnot [hashtable] -or (Get-AegisValue $State 'SchemaVersion' 0) -ne 4) { return @{Status='InvalidSnapshot';Entries=@()} }
+    if ($State -isnot [hashtable] -or (Get-AegisValue $State 'SchemaVersion' 0) -ne (Get-AegisUndoSchemaVersion)) { return @{Status='InvalidSnapshot';Entries=@()} }
     $entries=New-Object System.Collections.ArrayList
     foreach ($entry in @($State.Entries)) {
         if ($entry -isnot [hashtable] -or $entry.Window -isnot [hashtable]) { return @{Status='InvalidSnapshot';Entries=@()} }
@@ -660,14 +679,16 @@ function New-AegisLayoutPlan {
     [int]$areaWidth=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $WorkArea 'Width' $null) 'WorkArea.Width' 1 ([int]::MaxValue)
     [int]$areaHeight=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $WorkArea 'Height' $null) 'WorkArea.Height' 1 ([int]::MaxValue)
     if (([long]$areaLeft+$areaWidth) -gt [int]::MaxValue -or ([long]$areaTop+$areaHeight) -gt [int]::MaxValue) { throw 'WorkAreaCoordinateOverflow' }
-    [int]$margin=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $Options 'Margin' 8) 'Margin' 0 128
-    [int]$gap=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $Options 'Gap' 8) 'Gap' 0 128
-    [int]$maxCandidates=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $Options 'MaxCandidates' 12) 'MaxCandidates' 1 32
-    [int]$maxWindows=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $Options 'MaxWindows' 64) 'MaxWindows' 1 256
-    [int]$timeout=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $Options 'PlanningTimeoutMs' 1500) 'PlanningTimeoutMs' 1 120000
-    $mode=[string](Get-AegisLayoutValue $Options 'Mode' 'Grid')
-    if ($mode -ine 'Grid') { throw 'OnlyGridModeSupported' }
-    $weightInput=Get-AegisLayoutValue $Options 'Weights' @{3=50;2=32;1=18}
+    $policy=$script:AegisOptionPolicy
+    $defaults=Get-AegisOptionDefaults
+    [int]$margin=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $Options 'Margin' $policy.Margin.Default) 'Margin' $policy.Margin.Controller[0] $policy.Margin.Controller[1]
+    [int]$gap=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $Options 'Gap' $policy.Gap.Default) 'Gap' $policy.Gap.Controller[0] $policy.Gap.Controller[1]
+    [int]$maxCandidates=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $Options 'MaxCandidates' $policy.MaxCandidates.Default) 'MaxCandidates' $policy.MaxCandidates.Controller[0] $policy.MaxCandidates.Controller[1]
+    [int]$maxWindows=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $Options 'MaxWindows' $policy.MaxWindows.Default) 'MaxWindows' $policy.MaxWindows.Planner[0] $policy.MaxWindows.Planner[1]
+    [int]$timeout=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $Options 'PlanningTimeoutMs' $policy.PlanningTimeoutMs.Default) 'PlanningTimeoutMs' $policy.PlanningTimeoutMs.Planner[0] $policy.PlanningTimeoutMs.Planner[1]
+    $mode=[string](Get-AegisLayoutValue $Options 'Mode' $defaults.Mode)
+    if ($mode -ine $defaults.Mode) { throw 'OnlyGridModeSupported' }
+    $weightInput=Get-AegisLayoutValue $Options 'Weights' $defaults.Weights
     if ($weightInput -isnot [System.Collections.IDictionary]) { throw 'InvalidTierWeights' }
     $weights=@{}
     foreach ($tier in @(3,2,1)) {
@@ -1492,11 +1513,12 @@ function Get-AegisInventory {
     $result=@{ Windows=@(); Warnings=@(); Foreground=$null; CursorMonitor=$null; Complete=$true; ElapsedMs=0; DesktopSafe=$false; DesktopReason='UnsupportedPlatform'; TopologySignature=''; CoordinateSignature=''; CoordinateKnown=$false; CoordinateReason='CoordinateContextUnavailable'; Monitors=@(); Context=$null; SelectedCount=0 }
     if (-not (Test-AegisNativeWindows)) { $result.Complete=$false; $result.Warnings=@('UnsupportedPlatform'); return $result }
     $api=$script:AegisNativeApiType
+    $policy=$script:AegisOptionPolicy
     [int]$queryTimeout=0; [int]$totalTimeout=0; [int]$maxWindows=0; [int]$maxEnumerated=0
-    if (-not [int]::TryParse([string](Get-AegisNativeField $Options 'QueryTimeoutMs' 50),[ref]$queryTimeout) -or $queryTimeout -lt 1 -or $queryTimeout -gt 5000) { throw 'InvalidQueryTimeoutMs' }
-    if (-not [int]::TryParse([string](Get-AegisNativeField $Options 'TotalTimeoutMs' 10000),[ref]$totalTimeout) -or $totalTimeout -lt 1 -or $totalTimeout -gt 120000) { throw 'InvalidTotalTimeoutMs' }
-    if (-not [int]::TryParse([string](Get-AegisNativeField $Options 'MaxWindows' 64),[ref]$maxWindows) -or $maxWindows -lt 1 -or $maxWindows -gt 512) { throw 'InvalidMaxWindows' }
-    if (-not [int]::TryParse([string](Get-AegisNativeField $Options 'MaxEnumeratedWindows' 2048),[ref]$maxEnumerated) -or $maxEnumerated -lt 1 -or $maxEnumerated -gt 16384) { throw 'InvalidMaxEnumeratedWindows' }
+    if (-not [int]::TryParse([string](Get-AegisNativeField $Options 'QueryTimeoutMs' $policy.QueryTimeoutMs.Default),[ref]$queryTimeout) -or $queryTimeout -lt $policy.QueryTimeoutMs.Native[0] -or $queryTimeout -gt $policy.QueryTimeoutMs.Native[1]) { throw 'InvalidQueryTimeoutMs' }
+    if (-not [int]::TryParse([string](Get-AegisNativeField $Options 'TotalTimeoutMs' $policy.TotalTimeoutMs.Default),[ref]$totalTimeout) -or $totalTimeout -lt $policy.TotalTimeoutMs.Native[0] -or $totalTimeout -gt $policy.TotalTimeoutMs.Native[1]) { throw 'InvalidTotalTimeoutMs' }
+    if (-not [int]::TryParse([string](Get-AegisNativeField $Options 'MaxWindows' $policy.MaxWindows.Default),[ref]$maxWindows) -or $maxWindows -lt $policy.MaxWindows.Native[0] -or $maxWindows -gt $policy.MaxWindows.Native[1]) { throw 'InvalidMaxWindows' }
+    if (-not [int]::TryParse([string](Get-AegisNativeField $Options 'MaxEnumeratedWindows' $policy.MaxEnumeratedWindows.Default),[ref]$maxEnumerated) -or $maxEnumerated -lt $policy.MaxEnumeratedWindows.Native[0] -or $maxEnumerated -gt $policy.MaxEnumeratedWindows.Native[1]) { throw 'InvalidMaxEnumeratedWindows' }
     $context=Get-AegisNativeContext ([Math]::Min(1000,$totalTimeout))
     $result.Context=$context; $result.DesktopSafe=$context.DesktopSafe; $result.DesktopReason=$context.DesktopReason
     $result.TopologySignature=$context.TopologySignature; $result.Monitors=$context.Monitors
@@ -1507,7 +1529,7 @@ function Get-AegisInventory {
     [uint32]$ownProcessId=$api::GetCurrentProcessId(); $ownConsole=$api::GetConsoleWindow()
     $point=[Activator]::CreateInstance($script:AegisNativeTypes.Point)
     if ($api::GetCursorPos([ref]$point)) { $result.CursorMonitor=Get-AegisNativeMonitor ($api::MonitorFromPoint($point,2)) }
-    $currentMonitorOnly=([string](Get-AegisNativeField $Options 'MonitorScope' 'EachMonitor') -eq 'CurrentMonitor')
+    $currentMonitorOnly=([string](Get-AegisNativeField $Options 'MonitorScope' (Get-AegisOptionDefaults).MonitorScope) -eq 'CurrentMonitor')
     if ($currentMonitorOnly -and $null -eq $result.CursorMonitor) {
         $result.Complete=$false;[void]$warnings.Add('CurrentMonitorUnavailable')
         $watch.Stop();$result.ElapsedMs=$watch.ElapsedMilliseconds;$result.Warnings=$warnings.ToArray()
@@ -2285,7 +2307,7 @@ function Invoke-AegisController {
             } else {
                 if ($timer.ElapsedMilliseconds -ge $options.TotalTimeoutMs) { $report.Status='BlockedBudget';return $report }
                 $global:AegisLayoutProfile=$candidate
-                $journal=@{SchemaVersion=4;Entries=@();CreatedUtc=[DateTime]::UtcNow.ToString('o');TopologySignature=$run.TopologySignature}
+                $journal=@{SchemaVersion=(Get-AegisUndoSchemaVersion);Entries=@();CreatedUtc=[DateTime]::UtcNow.ToString('o');TopologySignature=$run.TopologySignature}
                 $entries=New-Object System.Collections.ArrayList
                 $applyPlans=@($plans | Sort-Object @{Expression={[int]$_.Window.Tier};Descending=$true},@{Expression={[int]$_.Window.GroupPriority};Descending=$true},@{Expression={[int]$_.Window.Priority};Descending=$true},@{Expression={[int]$_.Window.LayoutOrder}},@{Expression={[string]$_.Id}})
                 $stopWriting=$false
@@ -2418,7 +2440,7 @@ function Import-AegisProcessRules {
     foreach ($record in $records) {
         $rule=@{}
         foreach ($property in $record.PSObject.Properties) {
-            if (@('Id','ProcessName','ClassName','Title','Tier','GroupId','Priority','GroupPriority','GroupWeight','SizeMode','Width','Height','Include') -notcontains $property.Name) { throw ('Unknown CSV column: '+$property.Name) }
+            if ((Get-AegisRuleFields) -notcontains $property.Name) { throw ('Unknown CSV column: '+$property.Name) }
             $value=[string]$property.Value
             if ([string]::IsNullOrEmpty($value)) { continue }
             if ($property.Name -eq 'Include') {
@@ -2451,6 +2473,10 @@ function Read-AegisBoundedDataText {
         if ($text.Length -gt 0 -and $text[0] -eq [char]0xfeff) { $text=$text.Substring(1) }
         return $text
     } finally { if ($null -ne $stream) { $stream.Close() } }
+}
+
+function Get-AegisProfileHeaderFields {
+    return @('SchemaVersion','Revision','CreatedUtc','TopologySignature','PolicyFingerprint')
 }
 
 function Write-AegisXmlAttributes {
@@ -2505,7 +2531,7 @@ function Save-AegisProfile {
         $settings=New-Object Xml.XmlWriterSettings;$settings.Encoding=New-Object Text.UTF8Encoding $true;$settings.Indent=$true;$settings.NewLineChars="`r`n"
         $writer=[Xml.XmlWriter]::Create($stream,$settings)
         $writer.WriteStartDocument();$writer.WriteStartElement('AegisProfile')
-        Write-AegisXmlAttributes $writer $LayoutProfile @('SchemaVersion','Revision','CreatedUtc','TopologySignature','PolicyFingerprint')
+        Write-AegisXmlAttributes $writer $LayoutProfile (Get-AegisProfileHeaderFields)
         $writer.WriteStartElement('Options')
         foreach ($key in @($LayoutProfile.Options.Keys | Sort-Object)) {
             if ($key -eq 'Weights') { continue }
@@ -2516,7 +2542,7 @@ function Save-AegisProfile {
         }
         $writer.WriteEndElement();$writer.WriteStartElement('Rules')
         foreach ($rule in $LayoutProfile.Rules) {
-            $writer.WriteStartElement('Rule');Write-AegisXmlAttributes $writer $rule @('Id','ProcessName','ClassName','Title','Tier','GroupId','Priority','GroupPriority','GroupWeight','SizeMode','Width','Height','Include');$writer.WriteEndElement()
+            $writer.WriteStartElement('Rule');Write-AegisXmlAttributes $writer $rule (Get-AegisRuleFields);$writer.WriteEndElement()
         }
         $writer.WriteEndElement();$writer.WriteStartElement('Slots')
         foreach ($slot in $LayoutProfile.Slots) {
@@ -2577,7 +2603,7 @@ function Import-AegisProfile {
     param([string]$Path)
     $rootNode=Read-AegisDataXml (Get-AegisDataPath $Path $true)
     if ($null -eq $rootNode -or $rootNode.Name -cne 'AegisProfile' -or -not [string]::IsNullOrEmpty($rootNode.NamespaceURI)) { throw 'Invalid profile document root.' }
-    $layoutProfile=Read-AegisXmlAttributes $rootNode @('SchemaVersion','Revision','CreatedUtc','TopologySignature','PolicyFingerprint') @('SchemaVersion','Revision')
+    $layoutProfile=Read-AegisXmlAttributes $rootNode (Get-AegisProfileHeaderFields) @('SchemaVersion','Revision')
     $sections=Get-AegisXmlChildren $rootNode @('Options','Rules','Slots','Zones')
     foreach ($section in $sections.Values) { if ($section.Attributes.Count -ne 0) { throw 'Unexpected profile section attributes.' } }
     $optionValues=@{};$weights=@{}
@@ -2597,7 +2623,7 @@ function Import-AegisProfile {
     $rules=New-Object System.Collections.ArrayList
     foreach ($node in $sections.Rules.ChildNodes) {
         if ($node.Name -ne 'Rule' -or $node.ChildNodes.Count -gt 0) { throw 'Unexpected profile rule content.' }
-        [void]$rules.Add((Read-AegisXmlAttributes $node @('Id','ProcessName','ClassName','Title','Tier','GroupId','Priority','GroupPriority','GroupWeight','SizeMode','Width','Height','Include') @('Tier','Priority','GroupPriority','GroupWeight','Width','Height') @('Include')))
+        [void]$rules.Add((Read-AegisXmlAttributes $node (Get-AegisRuleFields) @('Tier','Priority','GroupPriority','GroupWeight','Width','Height') @('Include')))
     }
     $layoutProfile.Rules=@(ConvertTo-AegisRules $rules.ToArray())
     $slots=New-Object System.Collections.ArrayList
@@ -2659,13 +2685,13 @@ function Assert-AegisSharedMovePlainPath {
     param([string]$Path)
     # Trust the OS-selected profile location, including relocation junctions.
     # Custom library paths still receive the full ancestor check.
-    $path=Get-AegisLocalPath $Path
+    $full=Get-AegisLocalPath $Path
     $directory=Get-AegisSharedMoveDirectory
     $prefix=$directory+[IO.Path]::DirectorySeparatorChar
-    if ($directory -ne '' -and $path.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) {
-        Assert-AegisPlainPath $path ([IO.Path]::GetDirectoryName($directory))
+    if ($directory -ne '' -and $full.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) {
+        Assert-AegisPlainPath $full ([IO.Path]::GetDirectoryName($directory))
     } else {
-        Assert-AegisPlainPath $path
+        Assert-AegisPlainPath $full
     }
 }
 

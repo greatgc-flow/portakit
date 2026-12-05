@@ -27,7 +27,7 @@ def live_dependencies(workflow_source):
                 if isinstance(node, ast.Assign) and len(node.targets) == 1
                 and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "CATALOG_NAME")
     dependencies = {LIVE_WORKFLOW, POLICY_PATH, "scripts/sync_ci_policy.py",
-                    core_path, catalog, "toolsets.json"}
+                    core_path, "tool_executables.py", catalog, "toolsets.json"}
     pending = set(re.findall(r"scripts/[\w.-]+\.(?:ps1|py)\b", workflow_source))
     while pending:
         relative = pending.pop()

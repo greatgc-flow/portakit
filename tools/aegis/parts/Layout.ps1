@@ -175,14 +175,16 @@ function New-AegisLayoutPlan {
     [int]$areaWidth=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $WorkArea 'Width' $null) 'WorkArea.Width' 1 ([int]::MaxValue)
     [int]$areaHeight=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $WorkArea 'Height' $null) 'WorkArea.Height' 1 ([int]::MaxValue)
     if (([long]$areaLeft+$areaWidth) -gt [int]::MaxValue -or ([long]$areaTop+$areaHeight) -gt [int]::MaxValue) { throw 'WorkAreaCoordinateOverflow' }
-    [int]$margin=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $Options 'Margin' 8) 'Margin' 0 128
-    [int]$gap=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $Options 'Gap' 8) 'Gap' 0 128
-    [int]$maxCandidates=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $Options 'MaxCandidates' 12) 'MaxCandidates' 1 32
-    [int]$maxWindows=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $Options 'MaxWindows' 64) 'MaxWindows' 1 256
-    [int]$timeout=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $Options 'PlanningTimeoutMs' 1500) 'PlanningTimeoutMs' 1 120000
-    $mode=[string](Get-AegisLayoutValue $Options 'Mode' 'Grid')
-    if ($mode -ine 'Grid') { throw 'OnlyGridModeSupported' }
-    $weightInput=Get-AegisLayoutValue $Options 'Weights' @{3=50;2=32;1=18}
+    $policy=$script:AegisOptionPolicy
+    $defaults=Get-AegisOptionDefaults
+    [int]$margin=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $Options 'Margin' $policy.Margin.Default) 'Margin' $policy.Margin.Controller[0] $policy.Margin.Controller[1]
+    [int]$gap=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $Options 'Gap' $policy.Gap.Default) 'Gap' $policy.Gap.Controller[0] $policy.Gap.Controller[1]
+    [int]$maxCandidates=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $Options 'MaxCandidates' $policy.MaxCandidates.Default) 'MaxCandidates' $policy.MaxCandidates.Controller[0] $policy.MaxCandidates.Controller[1]
+    [int]$maxWindows=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $Options 'MaxWindows' $policy.MaxWindows.Default) 'MaxWindows' $policy.MaxWindows.Planner[0] $policy.MaxWindows.Planner[1]
+    [int]$timeout=ConvertTo-AegisLayoutInteger (Get-AegisLayoutValue $Options 'PlanningTimeoutMs' $policy.PlanningTimeoutMs.Default) 'PlanningTimeoutMs' $policy.PlanningTimeoutMs.Planner[0] $policy.PlanningTimeoutMs.Planner[1]
+    $mode=[string](Get-AegisLayoutValue $Options 'Mode' $defaults.Mode)
+    if ($mode -ine $defaults.Mode) { throw 'OnlyGridModeSupported' }
+    $weightInput=Get-AegisLayoutValue $Options 'Weights' $defaults.Weights
     if ($weightInput -isnot [System.Collections.IDictionary]) { throw 'InvalidTierWeights' }
     $weights=@{}
     foreach ($tier in @(3,2,1)) {

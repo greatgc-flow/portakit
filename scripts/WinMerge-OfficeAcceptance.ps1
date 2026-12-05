@@ -34,10 +34,25 @@
 param(
     [Parameter(Mandatory=$true)][string]$WinMergeExe,
     [Parameter(Mandatory=$true)][string]$EvidenceDir,
-    [string[]]$Applications=@("Excel","Word","PowerPoint","Visio"),
+    [string[]]$Applications=@("Excel", "Word", "PowerPoint", "Visio"),
     [int]$TimeoutSeconds=120,
     [switch]$ProbeOnly
 )
+# BEGIN generated Office protocol
+$officeTimeoutMin = 10
+$officeTimeoutMax = 600
+$officePass = "PASS"
+$officeFail = "FAIL"
+$officeNotVerified = "NOT_VERIFIED"
+$officePassExit = 0
+$officeFailExit = 1
+$officeNotVerifiedExit = 2
+$officeResults = "results.csv"
+$officeTranscript = "console.log"
+$officeIdentical = "identical.html"
+$officeDifferent = "different.html"
+$officeExtensions = @{Excel=".xlsx"; Word=".docx"; PowerPoint=".pptx"; Visio=".vsdx"}
+# END generated Office protocol
 $ErrorActionPreference = "Stop"
 $transcript = $false
 $rows = @()
@@ -55,13 +70,8 @@ function Release-Com([object]$value) {
 }
 
 function New-OfficePair([string]$name, [string]$folder) {
-    $ext = switch ($name) {
-        "Excel" { ".xlsx" }
-        "Word" { ".docx" }
-        "PowerPoint" { ".pptx" }
-        "Visio" { ".vsdx" }
-        default { throw "Unknown Office program: $name" }
-    }
+    $ext = $officeExtensions[$name]
+    if ($null -eq $ext) { throw "Unknown Office program: $name" }
     $left = Join-Path $folder ("left" + $ext)
     $right = Join-Path $folder ("right" + $ext)
     $app = $null
@@ -168,8 +178,8 @@ function Invoke-OfficeCompare([string]$exe, [string]$left, [string]$right,
 }
 
 try {
-    if ($TimeoutSeconds -lt 10 -or $TimeoutSeconds -gt 600) {
-        throw "TimeoutSeconds must be between 10 and 600"
+    if ($TimeoutSeconds -lt $officeTimeoutMin -or $TimeoutSeconds -gt $officeTimeoutMax) {
+        throw "TimeoutSeconds must be between $officeTimeoutMin and $officeTimeoutMax"
     }
     $exe = [System.IO.Path]::GetFullPath($WinMergeExe)
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
@@ -180,7 +190,7 @@ try {
         throw "EvidenceDir already exists; refusing overwrite: $outDir"
     }
     New-Item -ItemType Directory -Path $outDir | Out-Null
-    Start-Transcript -Path (Join-Path $outDir "console.log") -Force | Out-Null
+    Start-Transcript -Path (Join-Path $outDir $officeTranscript) -Force | Out-Null
     $transcript = $true
     Write-Host "OFFICE ACCEPTANCE: real COM-unpacker WinMerge comparison"
     Write-Host "WINMERGE: $exe"
@@ -189,13 +199,7 @@ try {
     if ($ProbeOnly) {
         Write-Host "MODE: PREREQUISITE PROBE ONLY - NO Office COM execution"
         foreach ($name in $Applications) {
-            $progId = switch ($name) {
-                "Excel" { "Excel.Application" }
-                "Word" { "Word.Application" }
-                "PowerPoint" { "PowerPoint.Application" }
-                "Visio" { "Visio.Application" }
-                default { "" }
-            }
+            $progId = if ($officeExtensions.ContainsKey($name)) { $name + ".Application" }
             if (-not $progId) { throw "Unknown Applications selection: $name" }
             $registered = $false
             try {
@@ -211,7 +215,7 @@ try {
             }
             Write-Host ("NOT_VERIFIED " + $name + ": " + $detail)
             $rows += New-Object PSObject -Property @{
-                Application=$name; Status="NOT_VERIFIED"; Detail=$detail }
+                Application=$name; Status=$officeNotVerified; Detail=$detail }
         }
         $skipped = $true
     } else {
@@ -219,13 +223,7 @@ try {
         $folder = Join-Path $outDir $name
         New-Item -ItemType Directory -Path $folder | Out-Null
         Write-Host ("OFFICE: " + $name)
-        $comApp = switch ($name) {
-            "Excel" { "Excel.Application" }
-            "Word" { "Word.Application" }
-            "PowerPoint" { "PowerPoint.Application" }
-            "Visio" { "Visio.Application" }
-            default { "" }
-        }
+        $comApp = if ($officeExtensions.ContainsKey($name)) { $name + ".Application" }
         if (-not $comApp) {
             throw "Unknown Applications selection: $name"
         }
@@ -239,25 +237,25 @@ try {
         if (-not $registered) {
             Write-Host ("NOT_VERIFIED " + $name + ": Office COM ProgID not registered")
             $rows += New-Object PSObject -Property @{
-                Application=$name; Status="NOT_VERIFIED"; Detail="Office COM not registered" }
+                Application=$name; Status=$officeNotVerified; Detail="Office COM not registered" }
             $skipped = $true
             continue
         }
         try {
             $pair = New-OfficePair $name $folder
             Write-Host ("GENERATED " + $pair.Left + " / " + $pair.Right)
-            $sameReport = Join-Path $folder "identical.html"
-            $diffReport = Join-Path $folder "different.html"
+            $sameReport = Join-Path $folder $officeIdentical
+            $diffReport = Join-Path $folder $officeDifferent
             [void](Invoke-OfficeCompare $exe $pair.Left $pair.Identical $sameReport $TimeoutSeconds 0)
             [void](Invoke-OfficeCompare $exe $pair.Left $pair.Right $diffReport $TimeoutSeconds 1)
             Write-Host ("PASS " + $name + ": identical=0 different=1; reports saved")
             $rows += New-Object PSObject -Property @{
-                Application=$name; Status="PASS"; Detail="Actual WinMerge + Office COM comparisons" }
+                Application=$name; Status=$officePass; Detail="Actual WinMerge + Office COM comparisons" }
         }
         catch {
             Write-Host ("FAIL " + $name + ": " + $_.Exception.Message)
             $rows += New-Object PSObject -Property @{
-                Application=$name; Status="FAIL"; Detail=$_.Exception.Message }
+                Application=$name; Status=$officeFail; Detail=$_.Exception.Message }
             $fail = $true
         }
     }
@@ -271,11 +269,11 @@ finally {
     if ($transcript) {
         if ($rows.Count -gt 0) {
             $rows | Select-Object Application,Status,Detail |
-                Export-Csv -Path (Join-Path $outDir "results.csv") -NoTypeInformation -Encoding UTF8
+                Export-Csv -Path (Join-Path $outDir $officeResults) -NoTypeInformation -Encoding UTF8
         }
         Stop-Transcript | Out-Null
     }
 }
-if ($fail) { exit 1 }
-if ($skipped -or $rows.Count -eq 0) { exit 2 }
-exit 0
+if ($fail) { exit $officeFailExit }
+if ($skipped -or $rows.Count -eq 0) { exit $officeNotVerifiedExit }
+exit $officePassExit

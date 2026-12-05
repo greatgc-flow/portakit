@@ -12,13 +12,18 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 import stat
+import sys
 import zipfile
 
-APPLICATIONS = {"Excel": ".xlsx", "Word": ".docx",
-                "PowerPoint": ".pptx", "Visio": ".vsdx"}
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from office_evidence_format import (
+    APPLICATIONS, DIFFERENT_HTML, FAIL, FORMAT, IDENTICAL_HTML, MANIFEST,
+    NOT_VERIFIED, PASS, RESULTS, SIDECAR_SUFFIX, STATUSES,
+)
+
 MAX_FILES = 256
 MAX_UNCOMPRESSED = 128 * 1024 * 1024
-STATUSES = {0: "PASS", 1: "FAIL", 2: "NOT_VERIFIED"}
 
 
 class EvidenceError(ValueError):
@@ -92,7 +97,7 @@ def html_has_markers(contents):
 def verify(archive_path, checksum_path=None):
     archive_path = Path(archive_path)
     sidecar = (Path(checksum_path) if checksum_path is not None
-               else archive_path.with_name(archive_path.name + ".sha256.txt"))
+               else archive_path.with_name(archive_path.name + SIDECAR_SUFFIX))
     if not archive_path.is_file() or not sidecar.is_file():
         raise EvidenceError("Both evidence ZIP and its SHA256 sidecar are required")
     try:
@@ -131,16 +136,16 @@ def verify(archive_path, checksum_path=None):
                 if len(raw) != item.file_size:
                     raise EvidenceError("ZIP size mismatch")
                 data[item.filename] = raw
-            if "manifest.json" not in data:
+            if MANIFEST not in data:
                 raise EvidenceError("Evidence manifest.json missing")
     except (OSError, zipfile.BadZipFile, EOFError, RuntimeError) as exc:
         raise EvidenceError("Unreadable evidence ZIP") from exc
 
     try:
-        manifest = json.loads(data["manifest.json"].decode("utf-8"))
+        manifest = json.loads(data[MANIFEST].decode("utf-8"))
     except (UnicodeError, ValueError, TypeError) as exc:
         raise EvidenceError("Invalid manifest JSON") from exc
-    if not isinstance(manifest, dict) or manifest.get("format") != "portakit-office-evidence-v1":
+    if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
         raise EvidenceError("Unknown manifest format")
     exit_code = manifest.get("script_exit_code")
     if type(exit_code) is not int or exit_code not in STATUSES:
@@ -157,7 +162,7 @@ def verify(archive_path, checksum_path=None):
             raise EvidenceError("Invalid file record")
         name, size, sha = row.get("path"), row.get("size"), row.get("sha256")
         safe_member(name)
-        if (name == "manifest.json" or name in recorded or name not in data
+        if (name == MANIFEST or name in recorded or name not in data
                 or type(size) is not int or size < 0 or
                 not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha)):
             raise EvidenceError("Invalid manifest file entry: " + str(name))
@@ -165,31 +170,31 @@ def verify(archive_path, checksum_path=None):
         contents = data[name]
         if len(contents) != size or hashlib.sha256(contents).hexdigest() != sha.lower():
             raise EvidenceError("Evidence contents mismatch: " + name)
-    if recorded != set(data) - {"manifest.json"}:
+    if recorded != set(data) - {MANIFEST}:
         raise EvidenceError("Untracked or missing evidence member")
-    statuses = parse_results(data["results.csv"]) if "results.csv" in data else {}
-    if verdict in ("PASS", "NOT_VERIFIED") and set(statuses) != set(APPLICATIONS):
+    statuses = parse_results(data[RESULTS]) if RESULTS in data else {}
+    if verdict in (PASS, NOT_VERIFIED) and set(statuses) != set(APPLICATIONS):
         raise EvidenceError("Complete four-app results.csv required for PASS/NOT_VERIFIED")
-    if verdict == "PASS" and any(status != "PASS" for status in statuses.values()):
+    if verdict == PASS and any(status != PASS for status in statuses.values()):
         raise EvidenceError("PASS requires four successful Office applications")
-    if verdict == "NOT_VERIFIED" and (any(s == "FAIL" for s in statuses.values())
-                                     or not any(s == "NOT_VERIFIED" for s in statuses.values())):
+    if verdict == NOT_VERIFIED and (any(s == FAIL for s in statuses.values())
+                                     or not any(s == NOT_VERIFIED for s in statuses.values())):
         raise EvidenceError("NOT_VERIFIED must contain at least one unavailable app and no FAIL")
-    if verdict == "FAIL" and statuses and all(s == "PASS" for s in statuses.values()):
+    if verdict == FAIL and statuses and all(s == PASS for s in statuses.values()):
         raise EvidenceError("FAIL verdict conflicts with all application PASS rows")
 
     for app, status in statuses.items():
-        if status != "PASS":
+        if status != PASS:
             continue
         ext = APPLICATIONS[app]
         required = [app + "/" + p for p in
                     ("left" + ext, "right" + ext, "identical" + ext,
-                     "identical.html", "different.html")]
+                     IDENTICAL_HTML, DIFFERENT_HTML)]
         if not all(name in data and len(data[name]) > 0 for name in required):
             raise EvidenceError(app + " PASS is missing Office fixtures or HTML reports")
-        if (len(data[app + "/identical.html"]) < 100 or
-                len(data[app + "/different.html"]) < 100 or
-                not html_has_markers(data[app + "/different.html"])):
+        same = data[app + "/" + IDENTICAL_HTML]
+        different = data[app + "/" + DIFFERENT_HTML]
+        if len(same) < 100 or len(different) < 100 or not html_has_markers(different):
             raise EvidenceError(app + " PASS has no semantic Office text evidence")
     return {"verified": True, "archive_sha256": digest, "office_runtime": verdict,
             "script_exit_code": exit_code, "applications": statuses,
@@ -209,7 +214,7 @@ def main(argv=None):
         print(json.dumps({"verified": False, "error": str(exc)}))
         return 1
     print(json.dumps(result, ensure_ascii=True, sort_keys=True))
-    if args.require_pass and result["office_runtime"] != "PASS":
+    if args.require_pass and result["office_runtime"] != PASS:
         return 2
     return 0
 

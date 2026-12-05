@@ -30,7 +30,7 @@ $preflightHarnessPath=$MyInvocation.MyCommand.Path
 $preflightPackageRoot=Split-Path -Parent (Split-Path -Parent $preflightHarnessPath)
 . (Join-Path (Join-Path $preflightPackageRoot 'tests') 'ReportPathSafety.ps1')
 $preflightProtectedProduct=$ScriptPath
-if ([string]::IsNullOrEmpty($preflightProtectedProduct)) { $preflightProtectedProduct=Join-Path $preflightPackageRoot 'Aegis.ps1' }
+if ([string]::IsNullOrEmpty($preflightProtectedProduct)) { $preflightProtectedProduct=Join-Path $preflightPackageRoot 'Aegis.ps1' } # package:ENGINE
 $ReportPath=Resolve-AegisHarnessReportPath -Path $ReportPath -ProductPath $preflightProtectedProduct -HarnessPath $preflightHarnessPath -PackageRoot $preflightPackageRoot -AdditionalProtectedPaths @($ConfigPath)
 
 function Get-AegisPreflightFileHash {
@@ -198,7 +198,7 @@ function Invoke-AegisWindowsPreflight {
     }
 }
 
-$preflightDefaultProduct=Join-Path (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)) 'Aegis.ps1'
+$preflightDefaultProduct=Join-Path (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)) 'Aegis.ps1' # package:ENGINE
 $preflightSettings=@{ScriptPath=$ScriptPath;ConfigPath=$ConfigPath;ReportPath=$ReportPath;Iterations=$Iterations;DefaultProductPath=$preflightDefaultProduct}
 $preflightReport=Invoke-AegisWindowsPreflight $preflightSettings
 if (-not [string]::IsNullOrEmpty($ReportPath)) {

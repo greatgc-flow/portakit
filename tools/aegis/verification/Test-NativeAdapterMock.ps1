@@ -17,7 +17,11 @@ try {
     if ($ScriptPath -ne '' -and $NativePath -ne '') { throw 'Specify ScriptPath or NativePath.' }
     if ($ScriptPath -eq '' -and $NativePath -eq '') { $ScriptPath=Join-Path (Split-Path -Parent $PSScriptRoot) 'Aegis.ps1' }
     if ($ScriptPath -ne '') { $source=(Resolve-Path -LiteralPath $ScriptPath).ProviderPath; . $source -Action Library }
-    else { $source=(Resolve-Path -LiteralPath $NativePath).ProviderPath; . $source }
+    else {
+        . (Join-Path (Split-Path -Parent $PSScriptRoot) 'parts/Policy.ps1')
+        $source=(Resolve-Path -LiteralPath $NativePath).ProviderPath
+        . $source
+    }
     $sourceHash=(Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
     Initialize-AegisNative
     $emittedApi=$script:AegisNativeApiType; $firstTypes=$script:AegisNativeTypes
@@ -128,6 +132,16 @@ public static class AegisV4Mock {
     Set-StrictMode -Version 2.0
     $rules=@(@{Id='editor';ProcessName='editor';Include=$true})
     $options=@{TotalTimeoutMs=10000;QueryTimeoutMs=50;MaxWindows=64;MaxEnumeratedWindows=2048}
+    foreach ($value in @(511,512,513)) {
+        $accepted=$true
+        try { [void](Get-AegisInventory -Options @{MaxWindows=$value}) }
+        catch {
+            if ($_.Exception.Message -ne 'InvalidMaxWindows') { throw }
+            $accepted=$false
+        }
+        Assert-Mock ($accepted -eq ($value -le 512)) ('Native MaxWindows: '+$value)
+    }
+    [AegisV4Mock]::Reset()
     $inventory=Get-AegisInventory -Options $options -Rules $rules
     $one=$inventory.Windows[0];$small=$inventory.Windows[1]
     Assert-Mock ($inventory.Complete -and $inventory.DesktopSafe) 'Normal connected desktop yields complete inventory'

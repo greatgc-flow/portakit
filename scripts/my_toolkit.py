@@ -139,6 +139,8 @@ def plugin_inventory(pins):
                 or host not in pins):
             raise KitError("Duplicate or unsupported editor plugin host")
         pin_id = PLUGIN_PIN_ALIASES.get(ident, ident)
+        if row.get("catalogPluginId", ident) != pin_id:
+            raise KitError("Intake plugin reference disagrees with the supported selector: " + ident)
         pinned = next((p for p in pins[host].get("recommended", {}).get("plugins", [])
                        if p["id"] == pin_id), None)
         status = "PINNED_METADATA_ONLY" if pinned is not None else "RESEARCH_ONLY"
@@ -213,9 +215,10 @@ def requested_ids(tools, profiles_selected, domains, excluded, pins, categories,
     if not selected:
         raise KitError("Empty selection. Supply --tool, --preset or --category")
     # 7-Zip full SFX is DATA and requires managed 7zr to be installed first.
-    if "7zip" in selected and "7zr" in selected:
-        selected.remove("7zr")
-        selected.insert(selected.index("7zip"), "7zr")
+    required, extractor = core.SFX_TOOL_ID, core.SFX_PREREQUISITE_ID
+    if required in selected and extractor in selected:
+        selected.remove(extractor)
+        selected.insert(selected.index(required), extractor)
     return selected
 
 
@@ -402,18 +405,19 @@ def create_plan(kit, root):
 
 def check_prerequisite(kit, plan):
     approved = approved_selection(kit)
-    if "7zip" not in approved:
+    required, extractor = core.SFX_TOOL_ID, core.SFX_PREREQUISITE_ID
+    if required not in approved:
         return
-    if "7zr" in approved:
-        if approved.index("7zr") > approved.index("7zip"):
+    if extractor in approved:
+        if approved.index(extractor) > approved.index(required):
             raise KitError("7zr must precede 7zip for first-time installs")
     else:
         installed = sets.core.read_state(Path(plan["root"]))
-        pin = sets.core.load_catalog(sets.core.DEFAULT_CATALOG)["7zr"]
-        record = installed.get("7zr")
+        pin = sets.core.load_catalog(sets.core.DEFAULT_CATALOG)[extractor]
+        record = installed.get(extractor)
         if (not isinstance(record, dict) or
                 any(record.get(key) != pin[key] for key in ("version", "sha256", "dest")) or
-                not (Path(plan["root"]) / pin["dest"] / "7zr.exe").is_file()):
+                not (Path(plan["root"]) / pin["dest"] / core.SFX_PREREQUISITE_EXE).is_file()):
             raise KitError("7zip requires separately installed, matching pinned 7zr; "
                            "include --tool 7zr and create a new kit")
 

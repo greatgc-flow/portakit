@@ -35,6 +35,12 @@ class EnterpriseIntakeContracts(unittest.TestCase):
         recorded_admission = {"ALREADY_PINNED": "PINNED_CATALOG",
                               "EXISTING_RESEARCH_ONLY": "RESEARCH_ONLY",
                               "NEW_RESEARCH_ONLY": None}
+        owners = {ident: category["id"] for category in self.taxonomy["categories"]
+                  for ident in category["tools"]}
+        candidates = json.loads((ROOT / "research" / "TOOLS_CANDIDATES_20261020.json")
+                                .read_text(encoding="utf-8"))
+        research = {row["id"]: row["primary"] for row in candidates["tools"]
+                    if row["admission"] == "RESEARCH_ONLY"}
         counts = {"ALREADY_PINNED": 0, "EXISTING_RESEARCH_ONLY": 0,
                   "NEW_RESEARCH_ONLY": 0}
         for item in self.intake["records"]:
@@ -42,6 +48,10 @@ class EnterpriseIntakeContracts(unittest.TestCase):
             self.assertIn(state, counts)
             counts[state] += 1
             self.assertEqual(item["existingAdmission"], recorded_admission[state])
+            if state == "ALREADY_PINNED":
+                self.assertEqual(owners.get(item["id"]), item["primary"])
+            elif state == "EXISTING_RESEARCH_ONLY":
+                self.assertEqual(research.get(item["id"]), item["primary"])
         self.assertEqual(counts, {"ALREADY_PINNED": 5,
                                    "EXISTING_RESEARCH_ONLY": 5,
                                    "NEW_RESEARCH_ONLY": 43})

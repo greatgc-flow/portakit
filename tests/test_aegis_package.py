@@ -7,6 +7,8 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -157,6 +159,24 @@ class AegisPackageTests(unittest.TestCase):
         with self.assertRaisesRegex(package.PackageError, "Link/reparse"):
             package.build_package(self.source)
 
+    def test_unlisted_part_fails_check(self):
+        (self.source / "parts" / "Extra.ps1").write_bytes(b"function Get-Extra { 1 }\r\n")
+        code, _, error = self.invoke("--check")
+        self.assertEqual(code, 1)
+        self.assertIn("Extra", error)
+
+    def test_pin_commit_outside_history_fails_verification(self):
+        catalog = json.loads(self.catalog.read_bytes())
+        pin = next(row for row in catalog["tools"] if row["id"] == "aegis")
+        commit = pin["url"].split("/")[5]
+        pin["url"] = pin["url"].replace(commit, "0" * 40)
+        self.catalog.write_text(json.dumps(catalog), encoding="utf-8")
+        self.assertEqual(self.invoke()[0], 0)
+        self.assertEqual(self.invoke("--check")[0], 0)
+        code, _, error = self.invoke("--check", "--verify-pin-commit")
+        self.assertEqual(code, 1)
+        self.assertIn("Pinned commit", error)
+
     def test_output_inside_source_is_rejected_without_changes(self):
         self.output = self.source / "runtime.zip"
         self.assertEqual(self.invoke()[0], 1)
@@ -174,6 +194,29 @@ class RepositoryAegisPackageTests(unittest.TestCase):
         with redirect_stdout(out), redirect_stderr(err):
             code = package.main(["--check"])
         self.assertEqual(code, 0, err.getvalue())
+
+    def test_pinned_commit_holds_the_committed_zip(self):
+        commit = json.loads((REPO / "catalog.json").read_bytes())
+        url = next(row for row in commit["tools"] if row["id"] == "aegis")["url"]
+        probe = subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", url.split("/")[5]],
+                               capture_output=True)
+        if probe.returncode:
+            self.skipTest("pinned commit not in this checkout (shallow clone)")
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = package.main(["--check", "--verify-pin-commit"])
+        self.assertEqual(code, 0, err.getvalue())
+
+    def test_check_entry_points_do_not_write_bytecode(self):
+        for script in ("scripts/build_aegis_package.py", "tools/aegis/dev_build.py"):
+            cache = Path(tempfile.mkdtemp())
+            self.addCleanup(shutil.rmtree, cache, True)
+            result = subprocess.run([sys.executable, "-I", "-X", f"pycache_prefix={cache}", "-c",
+                                     "import runpy, sys; sys.argv = [sys.argv[0], '--check']; "
+                                     f"runpy.run_path({str(REPO / script)!r}, run_name='__main__')"],
+                                    capture_output=True, timeout=120)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(list(cache.rglob("*.pyc")), [], script)
 
 
 if __name__ == "__main__":

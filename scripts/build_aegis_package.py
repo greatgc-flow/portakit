@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -25,6 +26,7 @@ import zipfile
 
 REPO = Path(__file__).resolve().parents[1]
 BASE = REPO / "tools" / "aegis"
+sys.dont_write_bytecode = True  # --check must not write, even __pycache__
 sys.path.insert(0, str(BASE))
 import package_layout as layout
 
@@ -128,6 +130,10 @@ def installer_constants():
 
 def generated_files(source, version):
     constants = installer_constants()
+    present = {path.stem for path in (source / "parts").glob("*.ps1")}
+    if present != set(PARTS):
+        raise PackageError("Aegis parts do not match the ordered PARTS list: "
+                           + ", ".join(sorted(present ^ set(PARTS))))
     engine = "\n".join(source_text(read_file(source / "parts" / (part + ".ps1"))) for part in PARTS)
     for name in ("INSTALLER_PREFIX", "INSTALLER_BACKUP_SUFFIX"):
         engine = engine.replace("@" + name + "@", constants[name].replace("'", "''"))
@@ -228,10 +234,28 @@ def check_catalog(catalog, version, digest):
             r"[0-9a-f]{40}/assets/aegis/" + re.escape(layout.release_name(version) + ".zip")
         )
         if pin["version"] == version and re.fullmatch(url, pin["url"]) and pin["sha256"] == digest:
-            return
+            return pin["url"]
     except (KeyError, TypeError, ValueError) as exc:
         raise PackageError("Invalid Aegis catalog pin: " + str(catalog)) from exc
     raise PackageError("Aegis catalog pin does not match the generated release version, URL or ZIP SHA-256")
+
+
+def check_pinned_commit(url, digest):
+    """Require the pinned commit on HEAD's history and its ZIP blob to match (needs full history)."""
+    parts = url.split("/")
+    commit, path = parts[5], "/".join(parts[6:])
+    git = ["git", "-C", str(REPO)]
+    try:
+        subprocess.run(git + ["merge-base", "--is-ancestor", commit, "HEAD"],
+                       capture_output=True, timeout=60, check=True)
+        blob = subprocess.run(git + ["cat-file", "blob", f"{commit}:{path}"],
+                              capture_output=True, timeout=60, check=True).stdout
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise PackageError(f"Pinned commit {commit} is not on HEAD's history or lacks {path}; "
+                           "pin a commit on main and fetch full history") from exc
+    if hashlib.sha256(blob).hexdigest() != digest:
+        raise PackageError("The ZIP at the pinned commit differs from the generated ZIP; "
+                           "a payload change needs a new version and pin")
 
 
 def write_generated(output, data):
@@ -254,6 +278,8 @@ def main(argv=None):
     parser.add_argument("--output", type=Path)
     parser.add_argument("--catalog", type=Path, help="override the repository catalog for --check")
     parser.add_argument("--check", action="store_true", help="compare only; never write")
+    parser.add_argument("--verify-pin-commit", action="store_true",
+                        help="with --check, verify the pinned commit and ZIP blob in git history")
     args = parser.parse_args(argv)
     try:
         version, generated, data = build_package(args.source_dir)
@@ -269,7 +295,9 @@ def main(argv=None):
                 if not matches_file(path, expected):
                     raise PackageError("Missing or stale Aegis artifact: " + str(path))
             catalog = args.catalog or REPO / installer_constants()["CATALOG_NAME"]
-            check_catalog(catalog.absolute(), version, digest)
+            url = check_catalog(catalog.absolute(), version, digest)
+            if args.verify_pin_commit:
+                check_pinned_commit(url, digest)
         else:
             stale = [path for path, expected in files.items() if not matches_file(path, expected)]
             for path in stale:

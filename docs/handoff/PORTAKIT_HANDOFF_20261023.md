@@ -4,7 +4,7 @@
 
 ## Current open items (2026-12-05)
 
-**Now:** cleanup phase 2 (sources, audit items 7–14) plus the deferred #144 review Lows (L-1, L-4..L-7). Not started; branch from main `fdfaf06`.
+**Now:** cleanup phase 2, split by dependency into 2a (items 7, 9 + L-4; branch `refactor/core-tx-2a`) and 2b (item 12 + L-5, L-6; branch `refactor/aegis-build-2b`), both in progress from main `e153819` (delegated to cx). Then 2c (8, 10, 11 + L-1, L-7) and 2d (13, 14, after 12). Item 7 is a data-loss path: two independent reviews.
 
 - PR #141 (Aegis) merged as `c1a1d52` after two review rounds (6 findings fixed, pending-move record per user with explicit reset). Real PS2/CLR2 and real desktop moves remain `NOT_RUN`.
 - PR #143 (phase 1a, items 15, 16, 19, 21, 23 + junction fix) merged as `964ed1d`; PR #142 closed as superseded.

@@ -100,8 +100,10 @@ jobs:
         with:
           python-version: '3.11'
       - name: Verify Aegis parts, generated runtime, ZIP and catalog pin
+        env:
+          BASELINE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^1' }}
         run: |
-          python -IB scripts/build_aegis_package.py --check --verify-pin-commit
+          python -IB scripts/build_aegis_package.py --check --verify-pin-commit --baseline "$BASELINE"
           python -I -m unittest discover -s tests -p test_aegis_package.py -v
       - name: Test entry-point guards on a non-Windows host
         shell: pwsh

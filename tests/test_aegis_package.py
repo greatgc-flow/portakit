@@ -163,7 +163,7 @@ class AegisPackageTests(unittest.TestCase):
         (self.source / "parts" / "Extra.PS1").write_bytes(b"function Get-Extra { 1 }\r\n")
         code, _, error = self.invoke("--check")
         self.assertEqual(code, 1)
-        self.assertIn("Extra", error)
+        self.assertIn("Extra.PS1", error)
 
     def test_pin_commit_outside_history_fails_verification(self):
         catalog = json.loads(self.catalog.read_bytes())
@@ -227,6 +227,9 @@ class RepositoryAegisPackageTests(unittest.TestCase):
         package.check_version_reuse(catalog, "9.9.9-ps2", "0" * 64)
         with self.assertRaisesRegex(package.PackageError, "new version"):
             package.check_version_reuse(catalog, pin["version"], "0" * 64)
+        for malformed in (b"{", b"{}", b'{"tools": {}}', b'{"tools": [1]}'):
+            with self.assertRaisesRegex(package.PackageError, "baseline"):
+                package.check_version_reuse(malformed, pin["version"], pin["sha256"])
 
     def test_verify_pin_commit_requires_check(self):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:

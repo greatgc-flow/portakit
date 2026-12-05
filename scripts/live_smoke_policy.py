@@ -1,11 +1,19 @@
 """Resolve the live smoke scenarios from active pins and toolset profiles."""
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import toolsets
+if __name__ == "__main__" and sys.flags.safe_path:
+    # Isolated Python omits the script directory. Load the local entry point
+    # by filename, then reuse its normal imports for the scenario policy.
+    _spec = importlib.util.spec_from_file_location("toolsets", Path(__file__).with_name("toolsets.py"))
+    toolsets = importlib.util.module_from_spec(_spec)
+    sys.modules[_spec.name] = toolsets
+    _spec.loader.exec_module(toolsets)
+else:
+    import toolsets
 from offline_assets import original_filename
 from tool_executables import EXECUTABLES, GREPWIN_LIVE_PATTERN, SMOKE_PROBES
 from office_evidence_format import (

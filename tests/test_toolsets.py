@@ -23,6 +23,52 @@ class ToolsetTests(unittest.TestCase):
         self.root = Path(self.temp.name) / "my portable"
         self.manifest = REPO / "toolsets.json"
 
+    def test_root_and_batch_locks_keep_their_scopes_and_contention_errors(self):
+        self.root.mkdir()
+        core = toolsets.core
+        with toolsets.BatchLock(self.root), core.RootLock(self.root):
+            with self.assertRaisesRegex(toolsets.ToolsetError,
+                                        "Another toolset operation is already in progress"):
+                with toolsets.BatchLock(self.root):
+                    self.fail("batch lock was reacquired")
+            with self.assertRaisesRegex(core.PortakitError, "another portakit holds") as error:
+                with core.RootLock(self.root):
+                    self.fail("root lock was reacquired")
+            self.assertEqual(error.exception.code, "busy")
+        self.assertEqual({p.name for p in self.root.iterdir()},
+                         {core.ROOT_LOCK_NAME, core.TOOLSET_LOCK_NAME})
+
+    def test_unlock_error_propagates_only_from_batch_and_both_handles_close(self):
+        self.root.mkdir()
+        core = toolsets.core
+        locking = core.msvcrt.locking
+
+        def fail_unlock(fd, mode, length):
+            if mode == core.msvcrt.LK_UNLCK:
+                raise OSError("unlock failed")
+            locking(fd, mode, length)
+
+        with mock.patch.object(core.msvcrt, "locking", fail_unlock), \
+                mock.patch.object(core.os, "close", wraps=core.os.close) as close:
+            with core.RootLock(self.root) as root_lock:
+                pass
+            close.assert_called_once_with(root_lock.fd)
+            close.reset_mock()
+            with self.assertRaisesRegex(OSError, "unlock failed"):
+                with toolsets.BatchLock(self.root) as batch_lock:
+                    pass
+            close.assert_called_once_with(batch_lock.fd)
+
+    def test_interrupted_lock_acquisition_closes_the_handle(self):
+        self.root.mkdir()
+        core = toolsets.core
+        with mock.patch.object(core.msvcrt, "locking", side_effect=KeyboardInterrupt) as locking, \
+                mock.patch.object(core.os, "close", wraps=core.os.close) as close:
+            with self.assertRaises(KeyboardInterrupt):
+                with core.RootLock(self.root):
+                    self.fail("interrupted lock was acquired")
+            close.assert_called_once_with(locking.call_args.args[0])
+
     def plan(self, names, include=(), exclude=()):
         return toolsets.create_plan(names, include, exclude, self.root, self.manifest)
 

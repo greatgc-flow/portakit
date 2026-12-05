@@ -16,9 +16,7 @@ import xan_zip_preflight as xan
 import live_smoke_policy as live
 import office_evidence_format as office
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "aegis"))
-import dev_build as aegis
-import package_layout as aegis_layout
+from tools.aegis import dev_build as aegis, package_layout as aegis_layout
 
 REPO = kit.HERE
 core = kit.core

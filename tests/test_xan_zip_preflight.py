@@ -451,10 +451,10 @@ class XanSourceTests(fixtures.Workspace):
     def test_cleanup_helper_never_removes_foreign_directory(self):
         path = self.evidence
         path.write_bytes(b"ours")
-        owned = auditor.kit.sets.created_output_identity(path.stat())
+        owned = auditor.kit.core.created_output_identity(path.stat())
         path.unlink()
         path.mkdir()
-        auditor.kit.sets.cleanup_own_output(path, owned)
+        auditor.kit.core.cleanup_own_output(path, owned)
         self.assertTrue(path.is_dir())
 
     def test_no_output_by_default_and_no_vendor_exec_even_on_cli_fail(self):

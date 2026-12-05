@@ -5,6 +5,7 @@ and separate checksum file. It never uploads evidence or overwrites output.
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -12,10 +13,16 @@ import stat
 import sys
 import zipfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+def _load_local_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-from office_evidence_format import FORMAT, MANIFEST, SIDECAR_SUFFIX, STATUSES
+HERE = Path(__file__).resolve().parent
+office = _load_local_module("office_evidence_format", HERE / "office_evidence_format.py")
+core = _load_local_module("portakit", HERE.parent / "portakit.py")
 
 
 def refuse_reparse(path):
@@ -41,10 +48,10 @@ def digest_file(path):
 def package_evidence(evidence, target, status):
     evidence = Path(evidence).absolute()
     target = Path(target).absolute()
-    checksum = target.with_name(target.name + SIDECAR_SUFFIX)
+    checksum = target.with_name(target.name + office.SIDECAR_SUFFIX)
     if not evidence.is_dir():
         raise ValueError("EvidenceDir must exist and be a directory")
-    if status not in STATUSES:
+    if status not in office.STATUSES:
         raise ValueError("Only exit status 0, 1 or 2 is valid")
     for item in (target, checksum):
         if os.path.lexists(item):
@@ -65,16 +72,16 @@ def package_evidence(evidence, target, status):
             if not src.is_file():
                 raise ValueError("Unexpected non-file in evidence: " + str(src))
             relative = src.relative_to(evidence).as_posix()
-            if relative.casefold() == MANIFEST:
+            if relative.casefold() == office.MANIFEST:
                 raise ValueError("EvidenceDir already has manifest.json; use a fresh folder")
             sha, size = digest_file(src)
             records.append((relative, src, sha, size))
     records.sort(key=lambda x: x[0])
     if not records:
         raise ValueError("EvidenceDir contains no files")
-    summary = STATUSES[status]
+    summary = office.STATUSES[status]
     manifest = {
-        "format": FORMAT,
+        "format": office.FORMAT,
         "office_runtime": summary,
         "script_exit_code": status,
         "note": "PASS requires semantic Office reports; NOT_VERIFIED is not a pass",
@@ -83,26 +90,22 @@ def package_evidence(evidence, target, status):
     }
     # ZIP and checksum sit next to (not within) EvidenceDir.
     target.parent.mkdir(parents=True, exist_ok=True)
-    created_zip = False
-    created_checksum = False
+    zip_identity = checksum_identity = None
     try:
-        with target.open("xb") as binary:
-            created_zip = True
+        with core.open_exclusive(target, binary=True) as binary:
+            zip_identity = core.created_output_identity(os.fstat(binary.fileno()))
             with zipfile.ZipFile(binary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
                 for name, src, _, _ in records:
                     archive.write(src, arcname=name)
-                archive.writestr(MANIFEST, json.dumps(
+                archive.writestr(office.MANIFEST, json.dumps(
                     manifest, ensure_ascii=True, indent=2) + "\n")
         sha, _ = digest_file(target)
-        with checksum.open("x", encoding="utf-8") as text:
-            created_checksum = True
+        with core.open_exclusive(checksum, newline=None) as text:
+            checksum_identity = core.created_output_identity(os.fstat(text.fileno()))
             text.write(sha + "  " + target.name + "\n")
     except BaseException:
-        # Clean ONLY paths successfully created by this process. In particular,
-        # never delete another process's ZIP after an exclusive-create race.
-        for item, owned in ((checksum, created_checksum), (target, created_zip)):
-            if owned and item.exists():
-                item.unlink()
+        core.cleanup_own_output(checksum, checksum_identity, strict=True)
+        core.cleanup_own_output(target, zip_identity, strict=True)
         raise
     return {"zip": str(target), "sha256": sha, "checksum": str(checksum),
             "files": len(records), "runtime": summary}

@@ -3,10 +3,7 @@ import argparse
 import json
 import re
 from pathlib import Path
-import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tool_executables import EXECUTABLES
+from runpy import run_path
 
 APPLICATIONS = {"Excel": ".xlsx", "Word": ".docx",
                 "PowerPoint": ".pptx", "Visio": ".vsdx"}
@@ -48,7 +45,8 @@ def render_powershell(path, acceptance):
         values.update(officeResults=RESULTS, officeTranscript=TRANSCRIPT,
                       officeIdentical=IDENTICAL_HTML, officeDifferent=DIFFERENT_HTML)
     else:
-        values.update(officeSidecar=SIDECAR_SUFFIX, officeExecutable=EXECUTABLES["winmerge"])
+        executables = run_path(str(Path(__file__).resolve().parents[1] / "tool_executables.py"))["EXECUTABLES"]
+        values.update(officeSidecar=SIDECAR_SUFFIX, officeExecutable=executables["winmerge"])
     settings = "".join(f"${key} = {json.dumps(value)}\n" for key, value in values.items())
     if acceptance:
         settings += f"$officeExtensions = @{{{rows}}}\n"

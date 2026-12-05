@@ -330,10 +330,10 @@ def emit(report, output=None):
     json_identity = log_identity = None
     try:
         with kit.sets.Evidence(transcript) as evidence:
-            log_identity = kit.sets.created_output_identity(
+            log_identity = kit.core.created_output_identity(
                 os.fstat(evidence.stream.fileno()))
-            with target.open("x", encoding="utf-8", newline="\n") as stream:
-                json_identity = kit.sets.created_output_identity(
+            with kit.core.open_exclusive(target) as stream:
+                json_identity = kit.core.created_output_identity(
                     os.fstat(stream.fileno()))
                 json.dump(report, stream, ensure_ascii=False, indent=2)
                 stream.write("\n")
@@ -341,8 +341,8 @@ def emit(report, output=None):
                 evidence.emit(line)
             evidence.emit("REPORT: " + str(target))
     except BaseException:
-        kit.sets.cleanup_own_output(transcript, log_identity)
-        kit.sets.cleanup_own_output(target, json_identity)
+        kit.core.cleanup_own_output(transcript, log_identity)
+        kit.core.cleanup_own_output(target, json_identity)
         raise
 
 

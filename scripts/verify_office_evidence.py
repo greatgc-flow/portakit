@@ -7,6 +7,7 @@ Use --require-pass if the caller needs a real four-application PASS gate.
 import argparse
 import csv
 import hashlib
+import importlib.util
 import io
 import json
 from pathlib import Path, PurePosixPath
@@ -15,12 +16,10 @@ import stat
 import sys
 import zipfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from office_evidence_format import (
-    APPLICATIONS, DIFFERENT_HTML, FAIL, FORMAT, IDENTICAL_HTML, MANIFEST,
-    NOT_VERIFIED, PASS, RESULTS, SIDECAR_SUFFIX, STATUSES,
-)
+_spec = importlib.util.spec_from_file_location(
+    "office_evidence_format", Path(__file__).with_name("office_evidence_format.py"))
+office = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(office)
 
 MAX_FILES = 256
 MAX_UNCOMPRESSED = 128 * 1024 * 1024
@@ -69,8 +68,8 @@ def parse_results(contents):
     for row in rows:
         name = row["Application"]
         status = row["Status"]
-        if (name not in APPLICATIONS or name in names
-                or status not in set(STATUSES.values())):
+        if (name not in office.APPLICATIONS or name in names
+                or status not in set(office.STATUSES.values())):
             raise EvidenceError("Unknown/duplicate application or status in results.csv")
         names[name] = status
     return names
@@ -97,7 +96,7 @@ def html_has_markers(contents):
 def verify(archive_path, checksum_path=None):
     archive_path = Path(archive_path)
     sidecar = (Path(checksum_path) if checksum_path is not None
-               else archive_path.with_name(archive_path.name + SIDECAR_SUFFIX))
+               else archive_path.with_name(archive_path.name + office.SIDECAR_SUFFIX))
     if not archive_path.is_file() or not sidecar.is_file():
         raise EvidenceError("Both evidence ZIP and its SHA256 sidecar are required")
     try:
@@ -136,21 +135,21 @@ def verify(archive_path, checksum_path=None):
                 if len(raw) != item.file_size:
                     raise EvidenceError("ZIP size mismatch")
                 data[item.filename] = raw
-            if MANIFEST not in data:
+            if office.MANIFEST not in data:
                 raise EvidenceError("Evidence manifest.json missing")
     except (OSError, zipfile.BadZipFile, EOFError, RuntimeError) as exc:
         raise EvidenceError("Unreadable evidence ZIP") from exc
 
     try:
-        manifest = json.loads(data[MANIFEST].decode("utf-8"))
+        manifest = json.loads(data[office.MANIFEST].decode("utf-8"))
     except (UnicodeError, ValueError, TypeError) as exc:
         raise EvidenceError("Invalid manifest JSON") from exc
-    if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
+    if not isinstance(manifest, dict) or manifest.get("format") != office.FORMAT:
         raise EvidenceError("Unknown manifest format")
     exit_code = manifest.get("script_exit_code")
-    if type(exit_code) is not int or exit_code not in STATUSES:
+    if type(exit_code) is not int or exit_code not in office.STATUSES:
         raise EvidenceError("Invalid recorded acceptance exit")
-    verdict = STATUSES[exit_code]
+    verdict = office.STATUSES[exit_code]
     if manifest.get("office_runtime") != verdict:
         raise EvidenceError("Manifest verdict and exit code disagree")
     records = manifest.get("files")
@@ -162,7 +161,7 @@ def verify(archive_path, checksum_path=None):
             raise EvidenceError("Invalid file record")
         name, size, sha = row.get("path"), row.get("size"), row.get("sha256")
         safe_member(name)
-        if (name == MANIFEST or name in recorded or name not in data
+        if (name == office.MANIFEST or name in recorded or name not in data
                 or type(size) is not int or size < 0 or
                 not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha)):
             raise EvidenceError("Invalid manifest file entry: " + str(name))
@@ -170,30 +169,30 @@ def verify(archive_path, checksum_path=None):
         contents = data[name]
         if len(contents) != size or hashlib.sha256(contents).hexdigest() != sha.lower():
             raise EvidenceError("Evidence contents mismatch: " + name)
-    if recorded != set(data) - {MANIFEST}:
+    if recorded != set(data) - {office.MANIFEST}:
         raise EvidenceError("Untracked or missing evidence member")
-    statuses = parse_results(data[RESULTS]) if RESULTS in data else {}
-    if verdict in (PASS, NOT_VERIFIED) and set(statuses) != set(APPLICATIONS):
+    statuses = parse_results(data[office.RESULTS]) if office.RESULTS in data else {}
+    if verdict in (office.PASS, office.NOT_VERIFIED) and set(statuses) != set(office.APPLICATIONS):
         raise EvidenceError("Complete four-app results.csv required for PASS/NOT_VERIFIED")
-    if verdict == PASS and any(status != PASS for status in statuses.values()):
+    if verdict == office.PASS and any(status != office.PASS for status in statuses.values()):
         raise EvidenceError("PASS requires four successful Office applications")
-    if verdict == NOT_VERIFIED and (any(s == FAIL for s in statuses.values())
-                                     or not any(s == NOT_VERIFIED for s in statuses.values())):
+    if verdict == office.NOT_VERIFIED and (any(s == office.FAIL for s in statuses.values())
+                                     or not any(s == office.NOT_VERIFIED for s in statuses.values())):
         raise EvidenceError("NOT_VERIFIED must contain at least one unavailable app and no FAIL")
-    if verdict == FAIL and statuses and all(s == PASS for s in statuses.values()):
+    if verdict == office.FAIL and statuses and all(s == office.PASS for s in statuses.values()):
         raise EvidenceError("FAIL verdict conflicts with all application PASS rows")
 
     for app, status in statuses.items():
-        if status != PASS:
+        if status != office.PASS:
             continue
-        ext = APPLICATIONS[app]
+        ext = office.APPLICATIONS[app]
         required = [app + "/" + p for p in
                     ("left" + ext, "right" + ext, "identical" + ext,
-                     IDENTICAL_HTML, DIFFERENT_HTML)]
+                     office.IDENTICAL_HTML, office.DIFFERENT_HTML)]
         if not all(name in data and len(data[name]) > 0 for name in required):
             raise EvidenceError(app + " PASS is missing Office fixtures or HTML reports")
-        same = data[app + "/" + IDENTICAL_HTML]
-        different = data[app + "/" + DIFFERENT_HTML]
+        same = data[app + "/" + office.IDENTICAL_HTML]
+        different = data[app + "/" + office.DIFFERENT_HTML]
         if len(same) < 100 or len(different) < 100 or not html_has_markers(different):
             raise EvidenceError(app + " PASS has no semantic Office text evidence")
     return {"verified": True, "archive_sha256": digest, "office_runtime": verdict,
@@ -214,7 +213,7 @@ def main(argv=None):
         print(json.dumps({"verified": False, "error": str(exc)}))
         return 1
     print(json.dumps(result, ensure_ascii=True, sort_keys=True))
-    if args.require_pass and result["office_runtime"] != PASS:
+    if args.require_pass and result["office_runtime"] != office.PASS:
         return 2
     return 0
 

@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import shutil
 import stat
+import subprocess
+import sys
 import unittest
 from unittest import mock
 import urllib.error
@@ -653,8 +655,129 @@ class StateFileTests(fixtures.InstallWorkspace):
         self.assertEqual(pk.read_state(self.root), state)
         self.assertEqual([p.name for p in self.root.iterdir()], [pk.STATE_NAME])
 
+    def test_failed_receipt_replace_preserves_a_foreign_temporary_file(self):
+        previous = self.installed()
+        replacement = self.base / "replacement"
+        replacement.write_bytes(b"keep foreign bytes")
+        real_replace = os.replace
+
+        def replace_with_foreign(source, target):
+            real_replace(replacement, source)
+            raise OSError("receipt replace interrupted")
+
+        with mock.patch.object(os, "replace", replace_with_foreign):
+            with self.assertRaisesRegex(OSError, "receipt replace interrupted"):
+                pk.write_state(self.root, {})
+        self.assertEqual(self.state_bytes(), previous)
+        [temporary] = self.root.glob(pk.INSTALLER_TEMP_GLOB)
+        self.assertEqual(temporary.read_bytes(), b"keep foreign bytes")
+
+    def test_isolated_cli_launches_from_another_directory(self):
+        result = subprocess.run([sys.executable, "-I", str(Path(pk.__file__).resolve()),
+                                 "--json", "list"], cwd=self.base, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(json.loads(result.stdout)["ok"])
+
 
 class SwapTests(fixtures.InstallWorkspace):
+    def test_caught_rollback_failure_keeps_the_only_original_backup(self):
+        previous = self.installed()
+        dest = self.root / "demo"
+        old = self.root / pk.backup_name("demo")
+        stage = self.root / pk.INSTALLER_STAGE_TEMPLATE.format("demo")
+        stage.mkdir()
+
+        def fail_restore(source, target):
+            if (source, target) == (old, dest):
+                raise PermissionError("backup cannot be restored")
+
+        with self.patch_rename(fail_restore), \
+                mock.patch.object(pk, "write_state", side_effect=OSError("receipt write failed")):
+            with pk.staged_commit(self.root, stage, dest, old, "demo") as promote:
+                with self.assertRaisesRegex(pk.PortakitError, "Rollback failed"):
+                    promote({})
+
+        self.assertFalse(dest.exists())
+        self.assertEqual((old / "demo.exe").read_bytes(), b"1")
+        self.assertEqual(self.state_bytes(), previous)
+
+    def test_second_promotion_is_rejected_before_touching_the_install(self):
+        dest = self.root / "demo"
+        old = self.root / pk.backup_name("demo")
+        stage = self.root / pk.INSTALLER_STAGE_TEMPLATE.format("demo")
+        stage.mkdir()
+        with pk.staged_commit(self.root, stage, dest, old, "demo") as promote:
+            promote({})
+            stage.mkdir()
+            with mock.patch.object(pk, "rename") as rename:
+                with self.assertRaisesRegex(pk.PortakitError, "promotes only once"):
+                    promote({})
+            rename.assert_not_called()
+        self.assertTrue(dest.is_dir())
+        self.assertFalse(old.exists())
+
+    def test_install_stage_promotion_failure_leaves_no_receipt_or_destination(self):
+        tool, download = self.package()
+        self.write_catalog([tool])
+
+        def block_stage(src, dst):
+            self.assertEqual(src.name, pk.INSTALLER_STAGE_TEMPLATE.format("demo"))
+            self.assertEqual(dst, self.root / "demo")
+            raise PermissionError("stage in use")
+
+        with self.patch_rename(block_stage):
+            code, result = self.call("install", "demo", downloader=download)
+        self.assertEqual((code, result["error"]["code"]), (6, "busy"))
+        self.assertFalse((self.root / "demo").exists())
+        self.assertFalse((self.root / pk.STATE_NAME).exists())
+        self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
+
+    def test_update_receipt_replace_failure_rolls_back_promoted_stage(self):
+        previous = self.installed()
+        tool, download = self.package("2")
+        self.write_catalog([tool])
+        dest = self.root / "demo"
+        backup = self.root / pk.backup_name("demo")
+
+        def fail_receipt_replace(src, dst):
+            self.assertEqual(dst, self.root / pk.STATE_NAME)
+            self.assertEqual((dest / "demo.exe").read_bytes(), b"2")
+            self.assertEqual((backup / "demo.exe").read_bytes(), b"1")
+            self.assertEqual(self.state_bytes(), previous)
+            raise OSError("receipt replace blocked")
+
+        with mock.patch.object(os, "replace", fail_receipt_replace):
+            code, result = self.call("update", "demo", downloader=download)
+        self.assertEqual((code, result["error"]["code"]), (5, "state"))
+        self.assertIn("update: receipt replace blocked", result["error"]["message"])
+        self.assertEqual(self.state_bytes(), previous)
+        self.assertEqual((dest / "demo.exe").read_bytes(), b"1")
+        self.assertFalse(backup.exists())
+        self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
+
+    def test_update_backup_cleanup_follows_receipt_commit_and_temp_cleanup(self):
+        self.installed()
+        tool, download = self.package("2")
+        self.write_catalog([tool])
+        old = self.root / pk.backup_name("demo")
+        real_remove = pk.remove_tree
+
+        def block_backup(path):
+            if path == old:
+                self.assertEqual(pk.read_state(self.root)["demo"]["version"], "2")
+                self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
+                raise PermissionError("backup in use")
+            real_remove(path)
+
+        with mock.patch.object(pk, "remove_tree", block_backup):
+            code, out, err = self.run_main("update", "demo", downloader=download)
+        self.assertEqual(code, 0)
+        self.assertTrue(json.loads(out)["data"]["changed"])
+        self.assertEqual(err.splitlines(), [f"warning: could not delete {old}; "
+                                           "delete it before the next operation on demo"])
+        self.assertEqual((old / "demo.exe").read_bytes(), b"1")
+        self.assertEqual((self.root / "demo/demo.exe").read_bytes(), b"2")
+
     def test_update_swap_is_exactly_two_os_renames_and_never_replace_or_move(self):
         self.installed()
         tool, download = self.package("2")

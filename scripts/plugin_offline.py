@@ -58,25 +58,6 @@ def validate_hashes(hashes):
         seen.add(name.casefold())
 
 
-def unique_receipt_pairs(pairs):
-    """Reject duplicate JSON object keys at every nesting depth.
-
-    json.loads otherwise keeps the last value, allowing a locally edited
-    receipt to hide a conflicting SHA, version or file-hash assertion.
-    """
-    result = {}
-    for name, value in pairs:
-        if name in result:
-            raise PluginDeployError("Duplicate plugin receipt JSON key: " + name)
-        result[name] = value
-    return result
-
-
-def reject_receipt_constant(value):
-    """A receipt must be strict JSON, not Python's NaN/Infinity extensions."""
-    raise PluginDeployError("Invalid non-finite plugin receipt value: " + value)
-
-
 def read_receipts(root):
     path = receipt_path(root)
     kit.core.check_links(path)
@@ -85,9 +66,11 @@ def read_receipts(root):
     try:
         if path.stat().st_size > MAX_RECEIPT_BYTES:
             raise PluginDeployError("Plugin receipt state too large")
-        value = json.loads(path.read_text(encoding="utf-8"),
-                           object_pairs_hook=unique_receipt_pairs,
-                           parse_constant=reject_receipt_constant)
+        value = kit.core.strict_json_loads(path.read_text(encoding="utf-8"))
+    except kit.core.DuplicateJSONKey as exc:
+        raise PluginDeployError("Duplicate plugin receipt JSON key: " + exc.key) from exc
+    except kit.core.NonfiniteJSONValue as exc:
+        raise PluginDeployError("Invalid non-finite plugin receipt value: " + exc.token) from exc
     except (OSError, ValueError, UnicodeError) as exc:
         raise PluginDeployError("Cannot read plugin receipt state: " + str(exc)) from exc
     if not isinstance(value, dict):
@@ -177,15 +160,17 @@ def write_receipts(root, receipts):
     temp = root / (STATE_NAME + "." + uuid.uuid4().hex + ".tmp")
     kit.core.check_links(target)
     kit.core.check_links(temp)
+    identity = None
     try:
-        with temp.open("x", encoding="utf-8", newline="\n") as f:
+        with kit.core.open_exclusive(temp) as f:
+            identity = kit.core.created_output_identity(os.fstat(f.fileno()))
             json.dump(receipts, f, ensure_ascii=False, sort_keys=True, indent=2)
             f.write("\n")
         kit.core.check_links(target)
         os.replace(temp, target)
-    finally:
-        if os.path.lexists(temp):
-            temp.unlink()
+    except BaseException:
+        kit.core.cleanup_own_output(temp, identity, strict=True)
+        raise
 
 
 def vendor_pin(plugin, host):
@@ -307,7 +292,7 @@ def verified_local_snapshot(original, target, expected_sha):
     kit.core.check_links(target)
     digest = hashlib.sha256()
     amount = 0
-    with original.open("rb") as stream, target.open("xb") as out:
+    with original.open("rb") as stream, kit.core.open_exclusive(target, binary=True) as out:
         while True:
             block = stream.read(1024 * 1024)
             if not block:

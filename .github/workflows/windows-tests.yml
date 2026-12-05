@@ -297,8 +297,11 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP ("portakit-menu-" + [guid]::NewGuid().ToString("N"))
           New-Item -ItemType Directory -Path $root -Force | Out-Null
-          foreach ($item in @(@{Name='notepad++'; Exe='notepad++.exe'}, @{Name='winmerge'; Exe='WinMergeU.exe'})) {
-            $dir = Join-Path $root $item.Name
+          $metadata = python -I scripts/live_smoke_policy.py
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve catalog editor paths' }
+          $smoke = $metadata | ConvertFrom-Json
+          foreach ($item in $smoke.editors) {
+            $dir = Join-Path $root $item.Dest
             New-Item -ItemType Directory -Path $dir | Out-Null
             [System.IO.File]::WriteAllBytes((Join-Path $dir $item.Exe), [byte[]](1,2,3))
           }

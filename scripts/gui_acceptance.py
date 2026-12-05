@@ -25,11 +25,12 @@ import uuid
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 import portakit as core  # noqa: E402
+from tool_executables import EXECUTABLES, GREPWIN_ALTERNATES
 
 TOOLS = {
     "everything": {
-        "patterns": ("Everything.exe",),
-        "requires": ("Everything.exe",),
+        "patterns": (EXECUTABLES["everything"],),
+        "requires": (EXECUTABLES["everything"],),
         "checklist": [
             "Observe first-launch prompts and DECLINE UAC/NTFS service installation",
             "Use Tools > Options > Indexes > Folders for a TEST DIRECTORY ONLY",
@@ -38,7 +39,7 @@ TOOLS = {
         ],
     },
     "grepwin": {
-        "patterns": ("grepWin.exe", "grepWin64.exe", "grepWin-x64.exe"),
+        "patterns": (EXECUTABLES["grepwin"], *GREPWIN_ALTERNATES),
         "requires": (),
         "checklist": [
             "Search ONLY synthetic evidence/fixtures; regex marker: PK-GUI-[0-9]+",
@@ -48,7 +49,7 @@ TOOLS = {
         ],
     },
     "7zip": {
-        "patterns": ("7zFM.exe",),
+        "patterns": (EXECUTABLES["7zip"],),
         "requires": ("7z.exe", "7z.dll", "7zG.exe", "License.txt"),
         "checklist": [
             "Open 7zFM.exe without administrative elevation",

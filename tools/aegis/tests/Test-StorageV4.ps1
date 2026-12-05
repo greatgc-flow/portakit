@@ -47,6 +47,35 @@ try {
         }
         Assert-StorageV4Throws { Assert-AegisSharedMovePlainPath (Join-Path ($session+'-other') 'pending-move.xml') }
     }
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        Invoke-StorageV4Case 'S-SessionJunction' 'Real junctions above and inside the session subtree' {
+            $real=Join-Path $testTemp 'real-profile'
+            $realLocal=Join-Path $real 'Local'
+            $profileLink=Join-Path $testTemp 'profile-link'
+            $outside=Join-Path $testTemp 'outside-session'
+            [void][IO.Directory]::CreateDirectory($realLocal)
+            [void][IO.Directory]::CreateDirectory($outside)
+            $cmd=Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::System)) 'cmd.exe'
+            function New-StorageJunction([string]$Link,[string]$Target) {
+                $process=Start-Process -FilePath $cmd -ArgumentList ('/d /c mklink /J "'+$Link+'" "'+$Target+'"') -WindowStyle Hidden -Wait -PassThru
+                if ($process.ExitCode -ne 0) { throw ('Cannot create test junction: '+$Link) }
+            }
+            New-StorageJunction $profileLink $real
+            try {
+                $local=Join-Path $profileLink 'Local'
+                $session=Join-Path $local 'PortaKit-Aegis-Session-1'
+                $record=Join-Path $session 'pending-move.xml'
+                function Get-AegisSharedMoveDirectory { return $session }
+                Assert-AegisSharedMovePlainPath $record
+                [void][IO.Directory]::CreateDirectory($session)
+                Assert-AegisSharedMovePlainPath $record
+                [IO.Directory]::Delete($session)
+                New-StorageJunction $session $outside
+                try { Assert-StorageV4Throws { Assert-AegisSharedMovePlainPath $record } }
+                finally { [IO.Directory]::Delete($session) }
+            } finally { [IO.Directory]::Delete($profileLink) }
+        }
+    }
     $csv=Join-Path $testTemp 'processes.csv';$xml=Join-Path $testTemp 'home.xml'
     $rules=@(ConvertTo-AegisRules @(@{Id='terminal';ProcessName='putty';Title='작업 <A> & B';Tier=2;GroupId='work';Priority=100;GroupPriority=100;GroupWeight=2;SizeMode='Exact';Width=500;Height=340}))
     $options=New-AegisOptions @{Weights=@{3=40;2=40;1=20}}
@@ -56,6 +85,47 @@ try {
     $layout.Slots=@((New-AegisSlot $window $plan 'terminal:001' 0))
     $layout.Zones=@(@{Level='Tier';Tier=2;GroupId='';Left=8;Top=8;Width=1584;Height=984;MonitorId='M1'},@{Level='Group';Tier=2;GroupId='work';Left=8;Top=8;Width=1584;Height=984;MonitorId='M1'})
     Test-AegisProfile $layout
+    Invoke-StorageV4Case 'S-LegacyProfile' 'Phase 1a XML and CSV remain readable' {
+        # Captured with the engine from 964ed1d. Keep the schema and checksum
+        # independent of both the current writer and current policy defaults.
+        $legacyProfile=Join-Path $testTemp 'legacy-profile.xml'
+        $fixture=@'
+<?xml version="1.0" encoding="utf-8"?>
+<AegisProfile SchemaVersion="4" Revision="1" CreatedUtc="2026-12-05T00:00:00.0000000Z" TopologySignature="legacy-fixture" PolicyFingerprint="78b88dbe44ab7aec045e6b25fd0d523dc7c37bef5a64575018f86ddd46f8f2d0">
+  <Options>
+    <Option Key="Gap" Value="8" />
+    <Option Key="Margin" Value="8" />
+    <Option Key="MaxCandidates" Value="12" />
+    <Option Key="MaxEnumeratedWindows" Value="2048" />
+    <Option Key="MaxMutations" Value="64" />
+    <Option Key="MaxObservations" Value="256" />
+    <Option Key="MaxWindows" Value="64" />
+    <Option Key="Mode" Value="Grid" />
+    <Option Key="MonitorScope" Value="EachMonitor" />
+    <Option Key="MoveTimeoutMs" Value="800" />
+    <Option Key="PlanningTimeoutMs" Value="1500" />
+    <Option Key="PollMs" Value="80" />
+    <Option Key="QueryTimeoutMs" Value="50" />
+    <Option Key="Tolerance" Value="2" />
+    <Option Key="TotalTimeoutMs" Value="10000" />
+    <Weight Tier="3" Value="50" />
+    <Weight Tier="2" Value="32" />
+    <Weight Tier="1" Value="18" />
+  </Options>
+  <Rules>
+    <Rule Id="old" ProcessName="notepad" ClassName="" Title="" Tier="2" GroupId="default" Priority="0" GroupPriority="0" GroupWeight="100" SizeMode="Preserve" Width="0" Height="0" Include="True" />
+  </Rules>
+  <Slots />
+  <Zones />
+</AegisProfile>
+'@
+        [IO.File]::WriteAllText($legacyProfile,$fixture,[Text.Encoding]::UTF8)
+        [IO.File]::WriteAllText($csv,"Id,ProcessName`r`nold,notepad.exe`r`n",[Text.Encoding]::UTF8)
+        $old=Import-AegisProfile $legacyProfile
+        $legacyRules=@(Import-AegisProcessRules $csv)
+        Assert-StorageV4 ($old.SchemaVersion -eq 4 -and $old.Rules.Count -eq 1 -and $old.Rules[0].Id -eq 'old') 'Legacy XML profile was not read.'
+        Assert-StorageV4 ($legacyRules.Count -eq 1 -and $legacyRules[0].ProcessName -eq 'notepad') 'Legacy CSV rule was not read.'
+    }
     Invoke-StorageV4Case 'S01' 'CSV exact process size and executable-name normalization' {
         [IO.File]::WriteAllText($csv,"Id,ProcessName,Tier,SizeMode,Width,Height`r`nterminal,PuTTY.exe,2,Exact,800,600`r`n",[Text.Encoding]::UTF8)
         $loaded=@(Import-AegisProcessRules $csv)

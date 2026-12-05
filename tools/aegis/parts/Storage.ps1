@@ -90,7 +90,7 @@ function Import-AegisProcessRules {
     foreach ($record in $records) {
         $rule=@{}
         foreach ($property in $record.PSObject.Properties) {
-            if (@('Id','ProcessName','ClassName','Title','Tier','GroupId','Priority','GroupPriority','GroupWeight','SizeMode','Width','Height','Include') -notcontains $property.Name) { throw ('Unknown CSV column: '+$property.Name) }
+            if ((Get-AegisRuleFields) -notcontains $property.Name) { throw ('Unknown CSV column: '+$property.Name) }
             $value=[string]$property.Value
             if ([string]::IsNullOrEmpty($value)) { continue }
             if ($property.Name -eq 'Include') {
@@ -123,6 +123,10 @@ function Read-AegisBoundedDataText {
         if ($text.Length -gt 0 -and $text[0] -eq [char]0xfeff) { $text=$text.Substring(1) }
         return $text
     } finally { if ($null -ne $stream) { $stream.Close() } }
+}
+
+function Get-AegisProfileHeaderFields {
+    return @('SchemaVersion','Revision','CreatedUtc','TopologySignature','PolicyFingerprint')
 }
 
 function Write-AegisXmlAttributes {
@@ -177,7 +181,7 @@ function Save-AegisProfile {
         $settings=New-Object Xml.XmlWriterSettings;$settings.Encoding=New-Object Text.UTF8Encoding $true;$settings.Indent=$true;$settings.NewLineChars="`r`n"
         $writer=[Xml.XmlWriter]::Create($stream,$settings)
         $writer.WriteStartDocument();$writer.WriteStartElement('AegisProfile')
-        Write-AegisXmlAttributes $writer $LayoutProfile @('SchemaVersion','Revision','CreatedUtc','TopologySignature','PolicyFingerprint')
+        Write-AegisXmlAttributes $writer $LayoutProfile (Get-AegisProfileHeaderFields)
         $writer.WriteStartElement('Options')
         foreach ($key in @($LayoutProfile.Options.Keys | Sort-Object)) {
             if ($key -eq 'Weights') { continue }
@@ -188,7 +192,7 @@ function Save-AegisProfile {
         }
         $writer.WriteEndElement();$writer.WriteStartElement('Rules')
         foreach ($rule in $LayoutProfile.Rules) {
-            $writer.WriteStartElement('Rule');Write-AegisXmlAttributes $writer $rule @('Id','ProcessName','ClassName','Title','Tier','GroupId','Priority','GroupPriority','GroupWeight','SizeMode','Width','Height','Include');$writer.WriteEndElement()
+            $writer.WriteStartElement('Rule');Write-AegisXmlAttributes $writer $rule (Get-AegisRuleFields);$writer.WriteEndElement()
         }
         $writer.WriteEndElement();$writer.WriteStartElement('Slots')
         foreach ($slot in $LayoutProfile.Slots) {
@@ -249,7 +253,7 @@ function Import-AegisProfile {
     param([string]$Path)
     $rootNode=Read-AegisDataXml (Get-AegisDataPath $Path $true)
     if ($null -eq $rootNode -or $rootNode.Name -cne 'AegisProfile' -or -not [string]::IsNullOrEmpty($rootNode.NamespaceURI)) { throw 'Invalid profile document root.' }
-    $layoutProfile=Read-AegisXmlAttributes $rootNode @('SchemaVersion','Revision','CreatedUtc','TopologySignature','PolicyFingerprint') @('SchemaVersion','Revision')
+    $layoutProfile=Read-AegisXmlAttributes $rootNode (Get-AegisProfileHeaderFields) @('SchemaVersion','Revision')
     $sections=Get-AegisXmlChildren $rootNode @('Options','Rules','Slots','Zones')
     foreach ($section in $sections.Values) { if ($section.Attributes.Count -ne 0) { throw 'Unexpected profile section attributes.' } }
     $optionValues=@{};$weights=@{}
@@ -269,7 +273,7 @@ function Import-AegisProfile {
     $rules=New-Object System.Collections.ArrayList
     foreach ($node in $sections.Rules.ChildNodes) {
         if ($node.Name -ne 'Rule' -or $node.ChildNodes.Count -gt 0) { throw 'Unexpected profile rule content.' }
-        [void]$rules.Add((Read-AegisXmlAttributes $node @('Id','ProcessName','ClassName','Title','Tier','GroupId','Priority','GroupPriority','GroupWeight','SizeMode','Width','Height','Include') @('Tier','Priority','GroupPriority','GroupWeight','Width','Height') @('Include')))
+        [void]$rules.Add((Read-AegisXmlAttributes $node (Get-AegisRuleFields) @('Tier','Priority','GroupPriority','GroupWeight','Width','Height') @('Include')))
     }
     $layoutProfile.Rules=@(ConvertTo-AegisRules $rules.ToArray())
     $slots=New-Object System.Collections.ArrayList

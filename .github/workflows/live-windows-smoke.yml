@@ -13,11 +13,16 @@ on:
       - scripts/WinMerge-OfficeAcceptance.ps1
       - scripts/WinMerge-RuntimeSmoke.ps1
       - scripts/bounded_process.py
+      - scripts/live_smoke_policy.py
       - scripts/managed_layout.py
+      - scripts/my_toolkit.py
+      - scripts/office_evidence_format.py
+      - scripts/offline_assets.py
       - scripts/package_office_evidence.py
       - scripts/sync_ci_policy.py
       - scripts/toolsets.py
       - scripts/verify_office_evidence.py
+      - tool_executables.py
       - toolsets.json
 
 permissions:
@@ -55,11 +60,12 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP ("portakit-live-" + [guid]::NewGuid().ToString("N"))
           New-Item -ItemType Directory -Path $root | Out-Null
           try {
-            $items = @(
-              @{ Id = 'notepad++'; Exe = 'notepad++.exe'; PluginDir = 'plugins' },
-              @{ Id = 'winmerge'; Exe = 'WinMergeU.exe'; PluginDir = 'MergePlugins' },
-              @{ Id = 'jq'; Exe = 'jq.exe'; PluginDir = $null }
-            )
+            $metadata = python -I scripts/live_smoke_policy.py
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve live smoke profiles and catalog pins' }
+            $smoke = $metadata | ConvertFrom-Json -AsHashtable
+            $office = $smoke.office
+            $editorPlugins = @{ 'notepad++' = 'plugins'; winmerge = 'MergePlugins' }
+            $items = @($smoke.editors) + @($smoke.data | Where-Object Id -eq 'jq')
             foreach ($item in $items) {
               $id = $item.Id
               Write-Host "Installing pinned $id"
@@ -69,13 +75,13 @@ jobs:
               if (-not $installed.ok -or -not $installed.data.changed) {
                 throw "$id install returned an unexpected envelope"
               }
-              $dir = Join-Path $root $id
+              $dir = Join-Path $root $item.Dest
               $exe = Join-Path $dir $item.Exe
               if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
                 throw "$id executable missing at $exe"
               }
-              if ($item.PluginDir) {
-                $pluginPath = Join-Path $dir $item.PluginDir
+              if ($editorPlugins.ContainsKey($id)) {
+                $pluginPath = Join-Path $dir $editorPlugins[$id]
                 if (-not (Test-Path -LiteralPath $pluginPath -PathType Container)) {
                   throw "$id bundled plugin folder absent: $pluginPath"
                 }
@@ -154,31 +160,21 @@ jobs:
                   throw 'Notepad++ recommended tab settings missing'
                 }
               } else {
-                $required = @(
-                  'CompareMSExcelFiles.sct',
-                  'CompareMSWordFiles.sct',
-                  'CompareMSPowerPointFiles.sct',
-                  'CompareMSVisioFiles.sct'
-                )
-                $expectedExt = @{
-                  'CompareMSExcelFiles.sct' = '.xlsx'
-                  'CompareMSWordFiles.sct' = '.docx'
-                  'CompareMSPowerPointFiles.sct' = '.pptx'
-                  'CompareMSVisioFiles.sct' = '.vsdx'
-                }
-                foreach ($name in $required) {
+                foreach ($app in $office.applications.Keys) {
+                  $name = "CompareMS${app}Files.sct"
+                  $expectedExt = $office.applications[$app]
                   $scriptPath = Join-Path (Join-Path $dir 'MergePlugins') $name
                   if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
                     throw "WinMerge vendor Office script missing: $name"
                   }
                   $text = [System.IO.File]::ReadAllText($scriptPath)
-                  if (-not $text.Contains($expectedExt[$name])) {
-                    throw "WinMerge Office script $name lacks expected $($expectedExt[$name]) filter"
+                  if (-not $text.Contains($expectedExt)) {
+                    throw "WinMerge Office script $name lacks expected $($expectedExt) filter"
                   }
                   if (-not [regex]::IsMatch($text, 'function\s+get_PluginIsAutomatic\s*\(\s*\)\s*\{\s*return\s+true\s*;')) {
                     throw "WinMerge Office script $name does not declare automatic selection"
                   }
-                  Write-Host "Verified actual Office script $name extension=$($expectedExt[$name]) automatic=true"
+                  Write-Host "Verified actual Office script $name extension=$($expectedExt) automatic=true"
                 }
                 $ini = Get-Content -LiteralPath (Join-Path $dir 'WinMerge.ini') -Raw
                 if ($ini -notmatch '(?im)^\s*\[WinMerge\]\s*$') {
@@ -199,7 +195,8 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or -not ($verified | ConvertFrom-Json).ok) {
               throw 'Could not install WinMerge for executable acceptance test'
             }
-            $wmExe = Join-Path (Join-Path $root 'winmerge') 'WinMergeU.exe'
+            $wm = $smoke.editors | Where-Object Id -eq 'winmerge'
+            $wmExe = Join-Path (Join-Path $root $wm.Dest) $wm.Exe
             $wmEvidence = Join-Path $env:RUNNER_TEMP 'portakit-winmerge-runtime-evidence'
             & (Join-Path $PWD 'scripts/WinMerge-RuntimeSmoke.ps1') -WinMergeExe $wmExe -EvidenceDir $wmEvidence -TimeoutSeconds 90
             if ($LASTEXITCODE -ne 0) { throw 'Real WinMerge executable smoke FAILED; check artifact' }
@@ -208,15 +205,15 @@ jobs:
             # even if one or more COM ProgIDs happen to be registered.
             $officeEvidence = Join-Path $env:RUNNER_TEMP 'portakit-winmerge-office-prerequisites'
             & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts/WinMerge-OfficeAcceptance.ps1" -WinMergeExe $wmExe -EvidenceDir $officeEvidence -ProbeOnly
-            if ($LASTEXITCODE -ne 2) { throw "Office prerequisite-only probe must return NOT_VERIFIED (2), got $LASTEXITCODE" }
-            $rows = @(Import-Csv -LiteralPath (Join-Path $officeEvidence 'results.csv'))
-            $names = @('Excel', 'Word', 'PowerPoint', 'Visio')
+            if ($LASTEXITCODE -ne $office.notVerifiedExit) { throw "Office prerequisite-only probe must return NOT_VERIFIED (2), got $LASTEXITCODE" }
+            $rows = @(Import-Csv -LiteralPath (Join-Path $officeEvidence $office.results))
+            $names = @($office.applications.Keys)
             if ($rows.Count -ne $names.Count) { throw "Expected four Office result rows, got $($rows.Count)" }
             foreach ($name in $names) {
-              $match = @($rows | Where-Object { $_.Application -eq $name -and $_.Status -eq 'NOT_VERIFIED' })
+              $match = @($rows | Where-Object { $_.Application -eq $name -and $_.Status -eq $office.notVerified })
               if ($match.Count -ne 1) { throw "Office prerequisite result invalid for $name" }
             }
-            if (-not (Test-Path -LiteralPath (Join-Path $officeEvidence 'console.log') -PathType Leaf)) {
+            if (-not (Test-Path -LiteralPath (Join-Path $officeEvidence $office.transcript) -PathType Leaf)) {
               throw 'Office prerequisite transcript missing'
             }
             Write-Host 'Office four-app registration probe recorded NOT_VERIFIED for all four (no COM execution)'
@@ -224,11 +221,11 @@ jobs:
             # return NOT_VERIFIED=2 and package SHA-256 evidence without Office.
             $oneRunEvidence = Join-Path $env:RUNNER_TEMP 'portakit-office4-one-run'
             & powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'scripts/Run-WinMerge-Office4.ps1' -Root "$root" -EvidenceDir $oneRunEvidence -ProbeOnly
-            if ($LASTEXITCODE -ne 2) {
+            if ($LASTEXITCODE -ne $office.notVerifiedExit) {
               throw "Office4 one-run probe must return 2 (NOT_VERIFIED); got $LASTEXITCODE"
             }
             $oneRunZip = $oneRunEvidence + '.zip'
-            $oneRunSha = $oneRunZip + '.sha256.txt'
+            $oneRunSha = $oneRunZip + $office.sidecar
             if (-not (Test-Path -LiteralPath $oneRunZip -PathType Leaf) -or
                 -not (Test-Path -LiteralPath $oneRunSha -PathType Leaf)) {
               throw 'Office4 one-run evidence ZIP or SHA-256 sidecar missing'
@@ -241,14 +238,14 @@ jobs:
             Add-Type -AssemblyName 'System.IO.Compression'
             $z = [System.IO.Compression.ZipFile]::OpenRead($oneRunZip)
             try {
-              $manifestEntry = $z.GetEntry('manifest.json')
+              $manifestEntry = $z.GetEntry($office.manifest)
               if ($null -eq $manifestEntry) { throw 'Evidence manifest missing' }
               $reader = New-Object System.IO.StreamReader($manifestEntry.Open())
               try {
                 $manifest = $reader.ReadToEnd() | ConvertFrom-Json
               }
               finally { $reader.Dispose() }
-              if ($manifest.office_runtime -ne 'NOT_VERIFIED' -or $manifest.script_exit_code -ne 2) {
+              if ($manifest.office_runtime -ne $office.notVerified -or $manifest.script_exit_code -ne $office.notVerifiedExit) {
                 throw 'Office4 probe evidence falsely claims PASS'
               }
             }
@@ -258,13 +255,13 @@ jobs:
               throw "Independent ZIP verification rejected Office4 evidence: $verification"
             }
             $verified = $verification | ConvertFrom-Json
-            if (-not $verified.verified -or
-                $verified.office_runtime -ne 'NOT_VERIFIED' -or
-                $verified.applications.Excel -ne 'NOT_VERIFIED' -or
-                $verified.applications.Word -ne 'NOT_VERIFIED' -or
-                $verified.applications.PowerPoint -ne 'NOT_VERIFIED' -or
-                $verified.applications.Visio -ne 'NOT_VERIFIED') {
+            if (-not $verified.verified -or $verified.office_runtime -ne $office.notVerified) {
               throw 'Independent Office evidence verdict incorrect'
+            }
+            foreach ($name in $names) {
+              if ($verified.applications.$name -ne $office.notVerified) {
+                throw "Independent Office evidence verdict incorrect for $name"
+              }
             }
             Write-Host 'Office4 independent ZIP, SHA-256, CSV and NOT_VERIFIED checks all passed'
             python -I portakit.py --root "$root" remove winmerge
@@ -281,8 +278,10 @@ jobs:
             }
             python -I scripts/toolsets.py apply data --root "$root" --yes
             if ($LASTEXITCODE -ne 0) { throw 'Optional pinned data toolset real install failed' }
-            if (-not (Test-Path -LiteralPath (Join-Path (Join-Path $root 'jq') 'jq.exe') -PathType Leaf)) {
-              throw 'Toolset jq executable missing'
+            foreach ($tool in $smoke.data) {
+              if (-not (Test-Path -LiteralPath (Join-Path (Join-Path $root $tool.Dest) $tool.Exe) -PathType Leaf)) {
+                throw "Data profile executable missing: $($tool.Id)"
+              }
             }
             $installedHash = (Get-FileHash -LiteralPath (Join-Path $root $env:PORTAKIT_STATE_NAME) -Algorithm SHA256).Hash
             python -I scripts/toolsets.py apply data --root "$root" --yes
@@ -296,24 +295,15 @@ jobs:
             # Verify the 8 newly pinned tiny Windows official ZIP assets end to end.
             # This is an isolated runner root. Every ZIP passes the original
             # SHA-256 validation, safe extraction and executable --version check.
-            $tiny = @(
-              @{ Id = 'ripgrep'; Exe = 'rg.exe'; ExpectedVersion = '15.2.0' },
-              @{ Id = 'fd'; Exe = 'fd.exe'; ExpectedVersion = '10.5.0' },
-              @{ Id = 'fzf'; Exe = 'fzf.exe'; ExpectedVersion = '0.74.5' },
-              @{ Id = 'bat'; Exe = 'bat.exe'; ExpectedVersion = '0.26.1' },
-              @{ Id = 'sd'; Exe = 'sd.exe'; ExpectedVersion = '1.0.0' },
-              @{ Id = 'yq'; Exe = 'yq_windows_amd64.exe'; ExpectedVersion = '4.54.1' },
-              @{ Id = 'delta'; Exe = 'delta.exe'; ExpectedVersion = '0.20.1' },
-              @{ Id = 'hyperfine'; Exe = 'hyperfine.exe'; ExpectedVersion = '2.0.0' }
-            )
+            $tiny = @($smoke.lightweight)
             $lightPlan = python -I scripts/toolsets.py plan lightweight --root "$root"
-            if ($LASTEXITCODE -ne 0 -or @($lightPlan | Select-String 'install').Count -lt 8) {
-              throw 'Lightweight profile does not resolve all 8 new pinned installers'
+            if ($LASTEXITCODE -ne 0 -or @($lightPlan | Select-String 'install').Count -lt $tiny.Count -or $tiny.Count -eq 0) {
+              throw 'Lightweight profile did not resolve its pinned installers'
             }
             python -I scripts/toolsets.py apply lightweight --root "$root" --yes
             if ($LASTEXITCODE -ne 0) { throw 'Pinned lightweight CLI profile install failed' }
             foreach ($tool in $tiny) {
-              $folder = Join-Path $root $tool.Id
+              $folder = Join-Path $root $tool.Dest
               $bins = @(Get-ChildItem -LiteralPath $folder -Filter $tool.Exe -Recurse -File -ErrorAction Stop)
               if ($bins.Count -ne 1) {
                 throw "Expected exactly one executable $($tool.Exe) in $folder, found $($bins.Count)"
@@ -326,11 +316,11 @@ jobs:
               if (-not $observedVersion.Contains($tool.ExpectedVersion)) {
                 throw "Version mismatch for $($tool.Id): expected $($tool.ExpectedVersion), observed $observedVersion"
               }
-              if ($tool.Id -eq 'sd') {
+              if ($tool.Id -eq 'sd' -and $tool.ExpectedVersion -ne $tool.Version) {
                 # Vendor GitHub release v1.1.0 ZIP (exact SHA pinned) embeds
                 # sd.exe reporting 1.0.0. This is an explicit upstream
                 # discrepancy, not an assertion of matching semantic versions.
-                Write-Warning 'sd upstream v1.1.0 ZIP reports sd 1.0.0; flagged for vendor follow-up'
+                Write-Warning "sd upstream $($tool.Version) ZIP reports sd $($tool.ExpectedVersion); flagged for vendor follow-up"
               }
               Write-Host "PINNED SHA + OFFLINE EXECUTABLE PASS: $($tool.Id): $observedVersion"
             }
@@ -348,12 +338,12 @@ jobs:
             # install them from local original files, never through a downloader.
             $approved = Join-Path $root 'approved-original-assets'
             New-Item -ItemType Directory -Path $approved -Force | Out-Null
-            $pinList = @(Get-Content -LiteralPath $env:PORTAKIT_CATALOG_NAME -Raw | ConvertFrom-Json).tools
-            $newIds = @('7zr', '7zip', 'everything', 'grepwin', 'miller', 'dasel')
-            foreach ($id in $newIds) {
-              $pin = @($pinList | Where-Object { $_.id -eq $id })[0]
-              if (-not $pin) { throw "Missing catalog pin: $id" }
-              $fileName = [IO.Path]::GetFileName(([uri] $pin.url).AbsolutePath)
+            $newBins = @($smoke.productivity)
+            if ($newBins.Count -eq 0) { throw 'Portable productivity profile is empty' }
+            $newIds = @($newBins.Id)
+            foreach ($pin in $newBins) {
+              $id = $pin.Id
+              $fileName = $pin.Filename
               $assetPath = Join-Path $approved $fileName
               Invoke-WebRequest -Uri $pin.url -OutFile $assetPath -UseBasicParsing
               if ((Get-FileHash -LiteralPath $assetPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $pin.sha256) {
@@ -365,20 +355,12 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Second-wave plan failed' }
             python -I scripts/toolsets.py apply portable-productivity --root "$root" --yes --offline-dir "$approved"
             if ($LASTEXITCODE -ne 0) { throw 'Second-wave local-only bundle install failed' }
-            $newBins = @(
-              @{ Id='7zr'; Exe='7zr.exe'; Version='26.04'; Gui=$false },
-              @{ Id='7zip'; Exe='7zFM.exe'; Gui=$true },
-              @{ Id='everything'; Exe='Everything.exe'; Gui=$true },
-              @{ Id='grepwin'; Exe='grepWin.exe'; Gui=$true },
-              @{ Id='miller'; Exe='mlr.exe'; Version='6.22.0'; Gui=$false },
-              @{ Id='dasel'; Exe='dasel.exe'; Version='3.11.2'; Gui=$false }
-            )
             foreach ($tool in $newBins) {
-              $installed = @(Get-ChildItem -LiteralPath (Join-Path $root $tool.Id) -Recurse -File | Where-Object {
-                $_.Name -ieq $tool.Exe -or ($tool.Id -eq 'grepwin' -and $_.Name -match '^grepWin.*\.exe$')
+              $installed = @(Get-ChildItem -LiteralPath (Join-Path $root $tool.Dest) -Recurse -File | Where-Object {
+                $_.Name -ieq $tool.Exe -or ($tool.Pattern -and $_.Name -match $tool.Pattern)
               })
               if ($installed.Count -ne 1) {
-                Get-ChildItem -LiteralPath (Join-Path $root $tool.Id) -Recurse -File |
+                Get-ChildItem -LiteralPath (Join-Path $root $tool.Dest) -Recurse -File |
                   ForEach-Object { Write-Host "VENDOR ZIP MEMBER: $($_.Name)" }
                 throw "Expected one installed $($tool.Exe) in $($tool.Id), found $($installed.Count)"
               }
@@ -386,10 +368,10 @@ jobs:
               if ($first.Length -lt 200 -or $first[0] -ne 77 -or $first[1] -ne 90) {
                 throw "Missing executable PE MZ signature for $($tool.Id)"
               }
-              if ($tool.Gui) {
+              if ($tool.Probe -eq 'presence') {
                 Write-Host "GUI FILE PRESENT, NOT LAUNCHED: $($tool.Id)"
               }
-              elseif ($tool.Id -eq 'dasel') {
+              elseif ($tool.Probe -eq 'json-query') {
                 # The v3 vendor binary in this pinned ZIP may print usage for
                 # --version; verify meaningful local JSON querying instead.
                 $jsonText = '{"foo":{"bar":"baz"}}'
@@ -399,7 +381,7 @@ jobs:
                 }
                 Write-Host 'CLI FUNCTIONAL PASS: dasel JSON selector'
               }
-              elseif ($tool.Id -eq 'miller') {
+              elseif ($tool.Probe -eq 'csv-to-json') {
                 # Miller's pinned Windows binary does not support either
                 # conventional --version or 'version' in this build.
                 # Prefer a meaningful CSV -> JSON offline round-trip smoke.
@@ -413,14 +395,9 @@ jobs:
               else {
                 # 7zr implements the legacy 7-Zip CLI, which intentionally has
                 # no --version switch; its no-argument banner reports the version.
-                $versionArgs = if ($tool.Id -eq '7zr') { @() } elseif ($tool.Id -eq 'miller') { @('version') } else { @('--version') }
+                $versionArgs = if ($tool.Probe -eq 'banner') { @() } else { @('--version') }
                 $versionOutput = (& $installed[0].FullName @versionArgs 2>&1 | Out-String)
-                if ($tool.Id -eq '7zr') {
-                  if ($versionOutput -notmatch '26.04') {
-                    throw "7zr release/version output unexpected: $versionOutput"
-                  }
-                }
-                elseif ($versionOutput -notmatch [regex]::Escape($tool.Version)) {
+                if ($versionOutput -notmatch [regex]::Escape($tool.ExpectedVersion)) {
                   throw "$($tool.Id) reported wrong version: $versionOutput"
                 }
                 Write-Host "CLI VERSION PASS: $($tool.Id) $versionOutput"

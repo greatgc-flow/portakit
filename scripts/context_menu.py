@@ -16,6 +16,7 @@ import winreg
 # One canonical catalog/state validator; no duplicate permissive JSON parser.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import portakit as core  # noqa: E402
+from tool_executables import EXECUTABLES
 
 
 OWNER = "greatgc-flow/portakit:context-menu:v1"
@@ -30,7 +31,7 @@ ENTRIES = {
          "Compare folder with WinMerge (PortaKit)"),
     ),
 }
-EXES = {"notepad++": "notepad++.exe", "winmerge": "WinMergeU.exe"}
+EXES = {ident: EXECUTABLES[ident] for ident in ENTRIES}
 
 
 class MenuError(Exception):

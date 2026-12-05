@@ -6,6 +6,8 @@ not Windows desktop behavior or actual PowerShell 2 compatibility.
 import hashlib
 import importlib.util
 import json
+import re
+import sys
 from pathlib import Path
 from unittest import mock
 import zipfile
@@ -15,7 +17,11 @@ import support as fixtures
 
 CORE = fixtures.pk
 REPO = Path(__file__).resolve().parents[1]
-ARCHIVE = REPO / "assets" / "aegis" / "Aegis-4.1.0-ps2.zip"
+sys.path.insert(0, str(REPO / "tools" / "aegis"))
+from dev_build import release_version
+from package_layout import release_name
+
+ARCHIVE = REPO / "assets" / "aegis" / (release_name(release_version()) + ".zip")
 SPEC = importlib.util.spec_from_file_location(
     "my_toolkit_aegis_test", REPO / "scripts" / "my_toolkit.py")
 kit = importlib.util.module_from_spec(SPEC)
@@ -36,7 +42,7 @@ class AegisIntegrationTests(fixtures.InstallWorkspace):
         # transport pin is tested independently below.
         cls.tool = dict(cls.release_pin, sha256=hashlib.sha256(cls.archive_bytes).hexdigest())
         with zipfile.ZipFile(ARCHIVE) as archive:
-            prefix = "Aegis-" + cls.tool["version"] + "/"
+            prefix = release_name(release_version()) + "/"
             names = [name for name in archive.namelist() if not name.endswith("/")]
             if not names or any(not name.startswith(prefix) for name in names):
                 raise AssertionError("Aegis ZIP must have its versioned top-level folder")
@@ -101,12 +107,12 @@ class AegisIntegrationTests(fixtures.InstallWorkspace):
         return path
 
     def test_catalog_pin_names_the_exact_immutable_bundled_release(self):
-        self.assertEqual(self.tool["version"], "4.1.0-ps2")
+        self.assertEqual(self.release_pin["version"], release_version())
         self.assertEqual((self.tool["dest"], self.tool["artifact"]), ("aegis", "zip"))
         self.assertRegex(
             self.tool["url"],
             r"\Ahttps://raw\.githubusercontent\.com/greatgc-flow/portakit/"
-            r"[0-9a-f]{40}/assets/aegis/Aegis-4\.1\.0-ps2\.zip\Z")
+            r"[0-9a-f]{40}/assets/aegis/" + re.escape(ARCHIVE.name) + r"\Z")
         self.assertEqual(self.release_pin["sha256"],
                          hashlib.sha256(self.archive_bytes).hexdigest(),
                          "Promote the exact rebuilt ZIP and its commit-addressed URL together")

@@ -50,6 +50,10 @@ The packager uses Python standard library only, refuses to overwrite existing fi
 
 **Release gate**: `0` only if both actual WinMerge comparisons (same/different) succeed and the HTML report includes distinct `BASELINE`/`DIFFERENT` content markers, not merely ZIP binary differences. Exit `1` = FAIL; exit `2` = NOT VERIFIED. Hosted CI verifies the one-run `-ProbeOnly` path with an actual ZIP/hash/manifest but cannot certify Office integration.
 
+<!-- policy:office-format -->
+Comparison timeout defaults to 120 seconds and accepts 10–600 seconds. The `Excel`, `Word`, `PowerPoint`, `Visio` rows live in `results.csv`. The archive contains `manifest.json` and uses a `.sha256.txt` sidecar. `0` = `PASS`, `1` = `FAIL`, `2` = `NOT_VERIFIED`.
+<!-- /policy:office-format -->
+
 ## Independent evidence verification and final PASS gate
 
 After running `scripts\Run-WinMerge-Office4.cmd`, verify the local ZIP and sidecar independently, with no Office installation required:

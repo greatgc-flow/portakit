@@ -379,19 +379,19 @@ function Invoke-AegisServerCheck {
     $serverSources=New-Object System.Collections.ArrayList
     $serverPathMap=@{};$serverSnapshot=$null;$serverStage='InputFiles';$serverHashed=$false
     try {
-        $serverProduct=Resolve-AegisServerLocalPath $Settings.ProductPath $true 2097152
+        $serverProduct=Resolve-AegisServerLocalPath $Settings.ProductPath $true
         $serverConfig=Resolve-AegisServerLocalPath $Settings.ConfigPath $true 262144
         $serverPathMap['Product']=$serverProduct;$serverPathMap['Config']=$serverConfig
-        $serverPathMap['Collector']=Resolve-AegisServerLocalPath $Settings.RunnerPath $true 2097152
+        $serverPathMap['Collector']=Resolve-AegisServerLocalPath $Settings.RunnerPath $true
         # Auxiliary code belongs to this collector's package, not an alternate
         # ProductPath directory. ProductPath only selects the product under test.
         $serverPackage=Split-Path -Parent (Split-Path -Parent $serverPathMap['Collector'])
-        $serverPathMap['Behavior']=Resolve-AegisServerLocalPath (Join-Path $serverPackage 'tests\Test-AegisV4.ps1') $true 2097152
-        $serverPathMap['BehaviorCases']=Resolve-AegisServerLocalPath (Join-Path $serverPackage 'tests\Controller-V4-Cases.ps1') $true 2097152
-        $serverPathMap['ReportPathSafety']=Resolve-AegisServerLocalPath (Join-Path $serverPackage 'tests\ReportPathSafety.ps1') $true 2097152
-        $serverPathMap['Storage']=Resolve-AegisServerLocalPath (Join-Path $serverPackage 'tests\Test-StorageV4.ps1') $true 2097152
-        $serverPathMap['Planner']=Resolve-AegisServerLocalPath (Join-Path $serverPackage 'verification\Test-LayoutV4.ps1') $true 2097152
-        $serverPathMap['Preflight']=Resolve-AegisServerLocalPath (Join-Path $serverPackage 'verification\Test-WindowsPreflight.ps1') $true 2097152
+        $serverPathMap['Behavior']=Resolve-AegisServerLocalPath (Join-Path $serverPackage 'tests\Test-AegisV4.ps1') $true
+        $serverPathMap['BehaviorCases']=Resolve-AegisServerLocalPath (Join-Path $serverPackage 'tests\Controller-V4-Cases.ps1') $true
+        $serverPathMap['ReportPathSafety']=Resolve-AegisServerLocalPath (Join-Path $serverPackage 'tests\ReportPathSafety.ps1') $true
+        $serverPathMap['Storage']=Resolve-AegisServerLocalPath (Join-Path $serverPackage 'tests\Test-StorageV4.ps1') $true
+        $serverPathMap['Planner']=Resolve-AegisServerLocalPath (Join-Path $serverPackage 'verification\Test-LayoutV4.ps1') $true
+        $serverPathMap['Preflight']=Resolve-AegisServerLocalPath (Join-Path $serverPackage 'verification\Test-WindowsPreflight.ps1') $true
         Set-AegisServerGate $serverReport 'InputFiles' 'PASS' 'BoundedLiteralLocalFiles'
         $serverStage='SourceHashes'
         foreach ($serverId in @('Product','Config','Collector','Behavior','BehaviorCases','ReportPathSafety','Storage','Planner','Preflight')) {
@@ -531,8 +531,8 @@ function Invoke-AegisServerCheck {
 # AEGIS_SERVER_ENTRY_POINT
 $serverRunnerPath=$MyInvocation.MyCommand.Path
 $serverDefaultRoot=Split-Path -Parent (Split-Path -Parent $serverRunnerPath)
-if ([string]::IsNullOrEmpty($ProductPath)) { $ProductPath=Join-Path $serverDefaultRoot 'Aegis.ps1' }
-if ([string]::IsNullOrEmpty($ConfigPath)) { $ConfigPath=Join-Path $serverDefaultRoot 'Aegis.Processes.csv' }
+if ([string]::IsNullOrEmpty($ProductPath)) { $ProductPath=Join-Path $serverDefaultRoot 'Aegis.ps1' } # package:ENGINE
+if ([string]::IsNullOrEmpty($ConfigPath)) { $ConfigPath=Join-Path $serverDefaultRoot 'Aegis.Processes.csv' } # package:CONFIG
 $serverSettings=@{ProductPath=$ProductPath;ConfigPath=$ConfigPath;OutputDirectory=$OutputDirectory;Iterations=$Iterations;RunnerPath=$serverRunnerPath}
 $serverCollected=Invoke-AegisServerCheck $serverSettings
 Write-Host (ConvertTo-AegisServerSummary $serverCollected)

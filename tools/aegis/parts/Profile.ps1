@@ -1,7 +1,7 @@
 ﻿# Home geometry is separate from the current native window and one-batch Undo.
 function New-AegisProfile {
     param([object[]]$Rules,[hashtable]$Options,[string]$TopologySignature,[int]$Revision=1)
-    return @{SchemaVersion=4;Revision=$Revision;CreatedUtc=[DateTime]::UtcNow.ToString('o');TopologySignature=$TopologySignature;PolicyFingerprint=(Get-AegisPolicyFingerprint $Rules $Options);Rules=(Copy-AegisData $Rules);Options=(Copy-AegisData $Options);Slots=@();Zones=@()}
+    return @{SchemaVersion=(Get-AegisProfileSchemaVersion);Revision=$Revision;CreatedUtc=[DateTime]::UtcNow.ToString('o');TopologySignature=$TopologySignature;PolicyFingerprint=(Get-AegisPolicyFingerprint $Rules $Options);Rules=(Copy-AegisData $Rules);Options=(Copy-AegisData $Options);Slots=@();Zones=@()}
 }
 
 function Test-AegisRectsOverlap {
@@ -27,7 +27,8 @@ function Assert-AegisProfileText {
 
 function Test-AegisProfile {
     param([Alias('Profile')]$LayoutProfile)
-    if ($LayoutProfile -isnot [hashtable] -or -not (Test-AegisIntegerValue (Get-AegisValue $LayoutProfile 'SchemaVersion' $null) 4 4)) { throw 'Invalid profile schema.' }
+    $schema=Get-AegisProfileSchemaVersion
+    if ($LayoutProfile -isnot [hashtable] -or -not (Test-AegisIntegerValue (Get-AegisValue $LayoutProfile 'SchemaVersion' $null) $schema $schema)) { throw 'Invalid profile schema.' }
     foreach ($key in $LayoutProfile.Keys) {
         if (@('SchemaVersion','Revision','CreatedUtc','TopologySignature','PolicyFingerprint','Rules','Options','Slots','Zones') -notcontains $key) { throw ('Unknown profile field: '+$key) }
     }
@@ -235,7 +236,7 @@ function Test-AegisScope {
 function Get-AegisUndoSelection {
     param($State)
     if ($null -eq $State) { return @{Status='NoSnapshot';Entries=@()} }
-    if ($State -isnot [hashtable] -or (Get-AegisValue $State 'SchemaVersion' 0) -ne 4) { return @{Status='InvalidSnapshot';Entries=@()} }
+    if ($State -isnot [hashtable] -or (Get-AegisValue $State 'SchemaVersion' 0) -ne (Get-AegisUndoSchemaVersion)) { return @{Status='InvalidSnapshot';Entries=@()} }
     $entries=New-Object System.Collections.ArrayList
     foreach ($entry in @($State.Entries)) {
         if ($entry -isnot [hashtable] -or $entry.Window -isnot [hashtable]) { return @{Status='InvalidSnapshot';Entries=@()} }

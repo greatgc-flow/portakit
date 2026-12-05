@@ -650,11 +650,12 @@ function Get-AegisInventory {
     $result=@{ Windows=@(); Warnings=@(); Foreground=$null; CursorMonitor=$null; Complete=$true; ElapsedMs=0; DesktopSafe=$false; DesktopReason='UnsupportedPlatform'; TopologySignature=''; CoordinateSignature=''; CoordinateKnown=$false; CoordinateReason='CoordinateContextUnavailable'; Monitors=@(); Context=$null; SelectedCount=0 }
     if (-not (Test-AegisNativeWindows)) { $result.Complete=$false; $result.Warnings=@('UnsupportedPlatform'); return $result }
     $api=$script:AegisNativeApiType
+    $policy=$script:AegisOptionPolicy
     [int]$queryTimeout=0; [int]$totalTimeout=0; [int]$maxWindows=0; [int]$maxEnumerated=0
-    if (-not [int]::TryParse([string](Get-AegisNativeField $Options 'QueryTimeoutMs' 50),[ref]$queryTimeout) -or $queryTimeout -lt 1 -or $queryTimeout -gt 5000) { throw 'InvalidQueryTimeoutMs' }
-    if (-not [int]::TryParse([string](Get-AegisNativeField $Options 'TotalTimeoutMs' 10000),[ref]$totalTimeout) -or $totalTimeout -lt 1 -or $totalTimeout -gt 120000) { throw 'InvalidTotalTimeoutMs' }
-    if (-not [int]::TryParse([string](Get-AegisNativeField $Options 'MaxWindows' 64),[ref]$maxWindows) -or $maxWindows -lt 1 -or $maxWindows -gt 512) { throw 'InvalidMaxWindows' }
-    if (-not [int]::TryParse([string](Get-AegisNativeField $Options 'MaxEnumeratedWindows' 2048),[ref]$maxEnumerated) -or $maxEnumerated -lt 1 -or $maxEnumerated -gt 16384) { throw 'InvalidMaxEnumeratedWindows' }
+    if (-not [int]::TryParse([string](Get-AegisNativeField $Options 'QueryTimeoutMs' $policy.QueryTimeoutMs.Default),[ref]$queryTimeout) -or $queryTimeout -lt $policy.QueryTimeoutMs.Native[0] -or $queryTimeout -gt $policy.QueryTimeoutMs.Native[1]) { throw 'InvalidQueryTimeoutMs' }
+    if (-not [int]::TryParse([string](Get-AegisNativeField $Options 'TotalTimeoutMs' $policy.TotalTimeoutMs.Default),[ref]$totalTimeout) -or $totalTimeout -lt $policy.TotalTimeoutMs.Native[0] -or $totalTimeout -gt $policy.TotalTimeoutMs.Native[1]) { throw 'InvalidTotalTimeoutMs' }
+    if (-not [int]::TryParse([string](Get-AegisNativeField $Options 'MaxWindows' $policy.MaxWindows.Default),[ref]$maxWindows) -or $maxWindows -lt $policy.MaxWindows.Native[0] -or $maxWindows -gt $policy.MaxWindows.Native[1]) { throw 'InvalidMaxWindows' }
+    if (-not [int]::TryParse([string](Get-AegisNativeField $Options 'MaxEnumeratedWindows' $policy.MaxEnumeratedWindows.Default),[ref]$maxEnumerated) -or $maxEnumerated -lt $policy.MaxEnumeratedWindows.Native[0] -or $maxEnumerated -gt $policy.MaxEnumeratedWindows.Native[1]) { throw 'InvalidMaxEnumeratedWindows' }
     $context=Get-AegisNativeContext ([Math]::Min(1000,$totalTimeout))
     $result.Context=$context; $result.DesktopSafe=$context.DesktopSafe; $result.DesktopReason=$context.DesktopReason
     $result.TopologySignature=$context.TopologySignature; $result.Monitors=$context.Monitors
@@ -665,7 +666,7 @@ function Get-AegisInventory {
     [uint32]$ownProcessId=$api::GetCurrentProcessId(); $ownConsole=$api::GetConsoleWindow()
     $point=[Activator]::CreateInstance($script:AegisNativeTypes.Point)
     if ($api::GetCursorPos([ref]$point)) { $result.CursorMonitor=Get-AegisNativeMonitor ($api::MonitorFromPoint($point,2)) }
-    $currentMonitorOnly=([string](Get-AegisNativeField $Options 'MonitorScope' 'EachMonitor') -eq 'CurrentMonitor')
+    $currentMonitorOnly=([string](Get-AegisNativeField $Options 'MonitorScope' (Get-AegisOptionDefaults).MonitorScope) -eq 'CurrentMonitor')
     if ($currentMonitorOnly -and $null -eq $result.CursorMonitor) {
         $result.Complete=$false;[void]$warnings.Add('CurrentMonitorUnavailable')
         $watch.Stop();$result.ElapsedMs=$watch.ElapsedMilliseconds;$result.Warnings=$warnings.ToArray()

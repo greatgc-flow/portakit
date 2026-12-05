@@ -151,7 +151,8 @@ class OfflinePluginTests(unittest.TestCase):
                          b"fake-library")
         self.assertEqual(plugins.read_receipts(self.root)["notepad++:compareplus"]["sha256"],
                          self.sha)
-        self.assertEqual(list(self.root.glob(".portakit-plugin-*.tmp")), [])
+        self.assertEqual([path for prefix in (plugins.kit.core.PLUGIN_STAGE_PREFIX, plugins.kit.core.PLUGIN_ARCHIVE_PREFIX)
+                          for path in self.root.glob(prefix + "*" + plugins.kit.core.INSTALLER_TEMP_SUFFIX)], [])
         self.assertEqual(list(self.root.glob(plugins.kit.core.PLUGIN_STAGE_PREFIX + "*")), [])
 
     def test_idempotent_receipt_skips_only_intact_plugin(self):
@@ -504,7 +505,7 @@ class OfflinePluginTests(unittest.TestCase):
             host / "operation.log",
             host / "plugins/ComparePlus/audit.log",
             self.root / "misc/audit.log",
-            self.root / ".portakit-plugin-stage-manual/audit.log",
+            self.root / (plugins.kit.core.PLUGIN_STAGE_PREFIX + "manual") / "audit.log",
             self.root / (plugins.kit.core.backup_name("notepad++") + "/audit.log"),
         ]
         before_receipts = self.receipt.exists()

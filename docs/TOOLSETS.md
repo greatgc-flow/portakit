@@ -8,7 +8,11 @@
 
 ## Bounded core child execution — 2026-11-01
 
-An explicitly consented `apply --yes` now invokes **only PortaKit's own `portakit.py --json install ID`** via an argument array (`shell=False`). For optional `--log-file FILE`, a mutating toolset run accepts evidence only **outside `--root`** or under `ROOT/.portakit-evidence/`, where default logs are already placed. Other in-root paths are rejected before creating the root, locking it or running installers: managed tool folders, `.old` backups and cleanup temp folders may be moved/deleted during the batch. The evidence directory may be created by the existing opt-in toolset logger; files remain exclusive-create and cannot overwrite prior evidence. This preflight reuses the core CLI location validator rather than inventing a second policy. The runner drains stdout and stderr **concurrently**; exceeding the cap terminates the direct child and records `OUTPUT_LIMIT`. A stalled child records `TIMEOUT`. Launch/read failure is a separate failed status. On any failure, the batch stops at that tool; previously installed items remain managed rather than silently rolled back.
+An explicitly consented `apply --yes` now invokes **only PortaKit's own `portakit.py --json install ID`** via an argument array (`shell=False`). For optional `--log-file FILE`, a mutating toolset run accepts evidence only **outside `--root`** or under the reserved in-root evidence directory, where default logs are already placed. Other in-root paths are rejected before creating the root, locking it or running installers: managed tool folders, `.old` backups and cleanup temp folders may be moved/deleted during the batch. The evidence directory may be created by the existing opt-in toolset logger; files remain exclusive-create and cannot overwrite prior evidence. This preflight reuses the core CLI location validator rather than inventing a second policy. The runner drains stdout and stderr **concurrently**; exceeding the cap terminates the direct child and records `OUTPUT_LIMIT`. A stalled child records `TIMEOUT`. Launch/read failure is a separate failed status. On any failure, the batch stops at that tool; previously installed items remain managed rather than silently rolled back.
+
+<!-- policy:evidence-path -->
+In-root evidence goes under `ROOT/.portakit-evidence/`.
+<!-- /policy:evidence-path -->
 
 <!-- policy:child-bounds -->
 The direct child has 600 seconds per install by default. `--child-timeout SECONDS` accepts 1–3600 seconds. Each stream is held to 256 KiB.
@@ -129,7 +133,9 @@ For 30 historically assessed desktop-oriented tools see [corporate closed-networ
 
 ### Upstream sd embedded-version discrepancy (not hidden)
 
-During the genuine Windows x64 CI run, the official GitHub **sd v1.1.0 ZIP** (pinned archive SHA-256 `59837c2e...`) executed successfully, but `sd.exe --version` printed **sd 1.0.0**. This is **not** evidence that the binary belongs to a different download—the archive digest matched the recorded vendor release—but it does mean self-reported version parity is unproven. The Windows CI explicitly checks `1.0.0` for this particular pinned artifact and warns on the mismatch; all 7 other new tools must match their released version. Investigate vendor packaging before calling the embedded version verified or upgrading this pin.
+<!-- policy:sd-smoke -->
+The catalog sd 1.1.0 asset expects `sd --version` to report 1.0.0. The upstream discrepancy exception applies only to the exact reviewed pin.
+<!-- /policy:sd-smoke -->
 
 **Status review 2026-10-30 (docs only, no pin change):**
 - **Fact (repo):** `catalog.json` pins `v1.1.0` `sd-v1.1.0-x86_64-pc-windows-msvc.zip` with SHA-256 `59837c2e…71007c`; `live-windows-smoke.yml` expects `1.0.0` and emits a warning, not a pass.
@@ -145,8 +151,8 @@ During the genuine Windows x64 CI run, the official GitHub **sd v1.1.0 ZIP** (pi
 | [7zr](https://github.com/ip7z/7zip/releases/download/26.04/7zr.exe) | standalone 7zr.exe ~603 KB | Official GitHub release `digest` | **7z format only**; not full GUI 7-Zip or ZIP support. Use `7zr` as compact .7z reader |
 | [Everything](https://www.voidtools.com/downloads/) | 1.4.1.1032 x64 ZIP ~1.86 MB | Scoop Extras maintained manifest points to exact official vendor ZIP and SHA; validated by real Windows download/hash gate | **Installation only**. Starting GUI can request UAC, create service/index, reveal indexed filenames to other local users; no service or indexing enabled by PortaKit |
 | [grepWin](https://github.com/stefankueng/grepWin/releases/tag/2.1.12) | x64 portable ZIP 691,960 B | Official GitHub release `digest` | GUI executable presence/PE only in hosted CI, not click/interactive acceptance; replace mode can modify documents |
-| [Miller](https://github.com/johnkerl/miller/releases/tag/v6.22.0) | windows-amd64 ZIP 6,227,745 B | Official GitHub release `digest` | CSV/TSV/JSON CLI, `mlr.exe --version` verified on hosted Windows |
-| [dasel](https://github.com/TomWright/dasel/releases/tag/v3.11.2) | windows-amd64 EXE 10,756,608 B | Official GitHub release `digest` | JSON/YAML/XML/TOML/CSV operations; CLI `--version` verified on hosted Windows |
+| [Miller](https://github.com/johnkerl/miller/releases/tag/v6.22.0) | windows-amd64 ZIP 6,227,745 B | Official GitHub release `digest` | CSV/TSV/JSON CLI, CSV-to-JSON functional smoke on hosted Windows |
+| [dasel](https://github.com/TomWright/dasel/releases/tag/v3.11.2) | windows-amd64 EXE 10,756,608 B | Official GitHub release `digest` | JSON/YAML/XML/TOML/CSV operations; JSON selector functional smoke on hosted Windows |
 
 **Offline mode:**
 

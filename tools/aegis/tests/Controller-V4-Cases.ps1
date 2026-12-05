@@ -1017,7 +1017,7 @@ Invoke-AegisV4Case 'V81' 'A saved SlotId with trailing LF is rejected before the
 }
 
 Invoke-AegisV4Case 'V82' 'Reports use the declared product version' {
-    Assert-AegisV4 ((Get-AegisVersion) -ceq '4.1.0-ps2') 'Unexpected declared product version.'
+    Assert-AegisV4 ((Get-AegisVersion) -cmatch '\A[0-9]+\.[0-9]+\.[0-9]+-ps2\z') 'Unexpected declared product version.'
     foreach ($actionName in @('Inspect','Arrange','Return','Reflow','Undo','SaveProfile','LoadProfile')) {
         $versionReport=New-AegisReport $actionName $false
         Assert-AegisV4 ($versionReport.Version -ceq (Get-AegisVersion)) 'Report version differs from the product declaration.'

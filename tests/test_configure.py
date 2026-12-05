@@ -61,8 +61,8 @@ class ConfigureRecommendedTests(fx.InstallWorkspace):
         self.assertEqual((dest / "plugins/ComparePlus/ComparePlus.dll").read_bytes(), b"plugin")
         self.assertEqual((dest / "custom.txt").read_text(encoding="utf-8"), "irreplaceable")
         self.assertEqual(saved, self.state_bytes())
-        self.assertFalse((self.root / "notepad++.old").exists())
-        self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+        self.assertFalse((self.root / pk.backup_name("notepad++")).exists())
+        self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
 
     def test_configure_is_idempotent_and_skips_existing_plugin_download(self):
         tool, download = self.notepad()
@@ -102,7 +102,7 @@ class ConfigureRecommendedTests(fx.InstallWorkspace):
             pk.configure(tool, self.root, download)
         self.assertEqual(error.exception.code, "archive")
         self.assertEqual(self.state_bytes(), old)
-        self.assertFalse((self.root / "winmerge.old").exists())
+        self.assertFalse((self.root / pk.backup_name("winmerge")).exists())
 
     def test_wrong_plugin_digest_leaves_previous_install_untouched(self):
         tool, download = self.notepad()
@@ -115,8 +115,8 @@ class ConfigureRecommendedTests(fx.InstallWorkspace):
             pk.configure(tool, self.root, download)
         self.assertEqual(self.state_bytes(), state)
         self.assertEqual(marker.read_text(), "original")
-        self.assertFalse((self.root / "notepad++.old").exists())
-        self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+        self.assertFalse((self.root / pk.backup_name("notepad++")).exists())
+        self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
 
     def test_missing_app_and_stale_pin_do_not_modify_state(self):
         tool, download = self.notepad()
@@ -150,7 +150,7 @@ class ConfigureRecommendedTests(fx.InstallWorkspace):
         with self.assertRaisesRegex(pk.PortakitError, "Reparse"):
             pk.configure(tool, self.root, download)
         self.assertEqual((outside / "keep.txt").read_text(), "outside")
-        self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+        self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
 
     def test_state_write_failure_rolls_back_reconfiguration(self):
         tool, download = self.notepad()
@@ -162,7 +162,7 @@ class ConfigureRecommendedTests(fx.InstallWorkspace):
                 pk.configure(tool, self.root, download)
         self.assertEqual(self.state_bytes(), state)
         self.assertEqual((self.root / "notepad++/config.xml").read_bytes(), original)
-        self.assertFalse((self.root / "notepad++.old").exists())
+        self.assertFalse((self.root / pk.backup_name("notepad++")).exists())
 
     def test_cli_configure_and_reject_recommended_flag(self):
         tool, download = self.notepad()

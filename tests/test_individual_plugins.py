@@ -63,7 +63,10 @@ class PluginKitTests(unittest.TestCase):
                           plugins=["compareplus"])
         self.assertEqual(v2["schemaVersion"], 2)
         self.assertEqual(v2["pluginSelections"][0]["status"], "PINNED_METADATA_ONLY")
-        self.assertEqual(v2["pluginSelections"][0]["lockedPin"]["version"], "3.0.0")
+        compareplus = next(plugin for plugin in self.pins["notepad++"]["recommended"]["plugins"]
+                           if plugin["id"] == "compareplus")
+        self.assertEqual(v2["pluginSelections"][0]["lockedPin"],
+                         {key: compareplus[key] for key in ("version", "sha256", "dest")})
         self.save(v2)
         self.assertEqual(v2, kit.read_kit(self.path, self.pins, self.tools))
         self.assertFalse(self.root.exists())

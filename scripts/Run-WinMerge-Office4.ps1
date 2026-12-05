@@ -30,6 +30,18 @@ param(
     [int]$TimeoutSeconds = 120,
     [switch]$ProbeOnly
 )
+# BEGIN generated Office protocol
+$officeTimeoutMin = 10
+$officeTimeoutMax = 600
+$officePass = "PASS"
+$officeFail = "FAIL"
+$officeNotVerified = "NOT_VERIFIED"
+$officePassExit = 0
+$officeFailExit = 1
+$officeNotVerifiedExit = 2
+$officeSidecar = ".sha256.txt"
+$officeExecutable = "WinMergeU.exe"
+# END generated Office protocol
 $ErrorActionPreference = "Stop"
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = Split-Path -Parent $scriptDir
@@ -42,13 +54,13 @@ $evidencePath = [System.IO.Path]::GetFullPath($EvidenceDir)
 $zipPath = $evidencePath + ".zip"
 $transcriptPath = $evidencePath + ".runner.log"
 $transcript = $false
-$result = 1
+$result = $officeFailExit
 $runStarted = $false
 try {
-    if ($TimeoutSeconds -lt 10 -or $TimeoutSeconds -gt 600) {
-        throw "TimeoutSeconds must be between 10 and 600"
+    if ($TimeoutSeconds -lt $officeTimeoutMin -or $TimeoutSeconds -gt $officeTimeoutMax) {
+        throw "TimeoutSeconds must be between $officeTimeoutMin and $officeTimeoutMax"
     }
-    foreach ($item in @($evidencePath, $zipPath, $transcriptPath, ($zipPath + ".sha256.txt"))) {
+    foreach ($item in @($evidencePath, $zipPath, $transcriptPath, ($zipPath + $officeSidecar))) {
         if (Test-Path -LiteralPath $item) {
             throw "Refusing to overwrite existing evidence: $item"
         }
@@ -70,7 +82,7 @@ try {
     if (-not (Test-Path -LiteralPath $toolPath -PathType Leaf)) {
         throw "portakit.py not found: $toolPath"
     }
-    $exe = Join-Path (Join-Path $rootPath "winmerge") "WinMergeU.exe"
+    $exe = Join-Path (Join-Path $rootPath "winmerge") $officeExecutable
     $statePath = Join-Path $rootPath $layout[1]
     if ((Test-Path -LiteralPath $statePath) -or (Test-Path -LiteralPath $exe)) {
         Write-Host "CONFIGURE: managed WinMerge only; stale catalog pins require manual update"
@@ -95,11 +107,11 @@ try {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $accept -WinMergeExe $exe -EvidenceDir $evidencePath -TimeoutSeconds $TimeoutSeconds
     }
     $result = [int]$LASTEXITCODE
-    Write-Host "ACCEPTANCE EXIT: $result (0 PASS, 1 FAIL, 2 NOT_VERIFIED)"
+    Write-Host "ACCEPTANCE EXIT: $result ($officePassExit $officePass, $officeFailExit $officeFail, $officeNotVerifiedExit $officeNotVerified)"
 }
 catch {
     Write-Host ("RUNNER FAIL: " + $_.Exception.Message)
-    $result = 1
+    $result = $officeFailExit
 }
 finally {
     if ($transcript) {
@@ -110,7 +122,7 @@ finally {
             Copy-Item -LiteralPath $transcriptPath -Destination (Join-Path $evidencePath "runner-console.log")
         } catch {
             Write-Host ("EVIDENCE WARNING: runner transcript copy failed: " + $_.Exception.Message)
-            $result = 1
+            $result = $officeFailExit
         }
     }
     else {
@@ -122,7 +134,7 @@ finally {
             }
         } catch {
             Write-Host ("EVIDENCE WARNING: unable to prepare error evidence: " + $_.Exception.Message)
-            $result = 1
+            $result = $officeFailExit
         }
     }
 }
@@ -132,10 +144,10 @@ try {
     & $Python "-I" $packer "--evidence" $evidencePath "--zip" $zipPath "--exit-code" $result
     if ($LASTEXITCODE -ne 0) {
         Write-Host "PACKAGING FAILED; source evidence remains at $evidencePath"
-        exit 1
+        exit $officeFailExit
     }
     Write-Host "ZIP: $zipPath"
-    Write-Host "SHA256: $zipPath.sha256.txt"
+    Write-Host "SHA256: $zipPath$officeSidecar"
     # Validate the sealed ZIP independently, including manifest entries,
     # application results, and the extracted semantic HTML proof if PASS.
     $verifier = Join-Path $scriptDir "verify_office_evidence.py"
@@ -147,7 +159,7 @@ try {
 }
 catch {
     Write-Host ("PACKAGING FAILED: " + $_.Exception.Message)
-    exit 1
+    exit $officeFailExit
 }
 Write-Host "FINAL EXIT: $result"
 exit $result

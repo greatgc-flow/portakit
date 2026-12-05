@@ -137,6 +137,8 @@ For 30 historically assessed desktop-oriented tools see [corporate closed-networ
 The catalog sd 1.1.0 asset expects `sd --version` to report 1.0.0. The upstream discrepancy exception applies only to the exact reviewed pin.
 <!-- /policy:sd-smoke -->
 
+Observation (original pin review, genuine Windows x64 CI): the official GitHub sd ZIP with pinned archive SHA-256 `59837c2e...` executed, but `sd.exe --version` printed the older version. The archive digest matched the recorded vendor release, so this is not a different download, but self-reported version parity is unproven. Investigate vendor packaging before calling the embedded version verified or upgrading this pin.
+
 **Status review 2026-10-30 (docs only, no pin change):**
 - **Fact (repo):** `catalog.json` pins `v1.1.0` `sd-v1.1.0-x86_64-pc-windows-msvc.zip` with SHA-256 `59837c2e…71007c`; `live-windows-smoke.yml` expects `1.0.0` and emits a warning, not a pass.
 - **Fact (verified 2026-10-30 via `gh release view v1.1.0 -R chmln/sd`):** the upstream asset digest equals the pinned SHA-256. Still unverified: the `Cargo.toml` version at tag `v1.1.0`.

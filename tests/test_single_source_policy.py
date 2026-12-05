@@ -83,11 +83,29 @@ class PublishedPolicyTests(unittest.TestCase):
                 changed = dict(sd, **{key: value})
                 self.assertEqual(live.observed_version(changed), changed["version"])
 
+    def test_live_smoke_property_names_match_policy_keys_exactly(self):
+        # ConvertFrom-Json -AsHashtable is case-sensitive: a wrong-case
+        # property silently reads $null in the workflow.
+        pins = core.load_catalog(core.DEFAULT_CATALOG)
+        import toolsets
+        categories, profiles = toolsets.load_manifest(toolsets.MANIFEST, pins)
+        smoke = live.scenarios(pins, categories, profiles)
+        item_keys = {key for name, items in smoke.items() if name != "office"
+                     for item in items for key in item}
+        allowed = {"smoke": set(smoke), "pin": item_keys, "tool": item_keys,
+                   "office": set(smoke["office"])}
+        source = (ROOT / ci.LIVE_WORKFLOW).read_text(encoding="utf-8")
+        used = re.findall(r"\$(smoke|pin|tool|office)\.(\w+)", source)
+        self.assertTrue(used)
+        for variable, key in used:
+            with self.subTest(variable=variable, key=key):
+                self.assertIn(key, allowed[variable])
+
     def test_live_smoke_checks_actual_files_and_command_output(self):
         source = (ROOT / ci.LIVE_WORKFLOW).read_text(encoding="utf-8")
         for observation in (
             "Test-Path -LiteralPath $exe -PathType Leaf",
-            "Invoke-WebRequest -Uri $pin.url",
+            "Invoke-WebRequest -Uri $pin.Url",
             "Get-FileHash -LiteralPath $assetPath -Algorithm SHA256",
             "Get-ChildItem -LiteralPath $folder -Filter $tool.Exe",
             "& $bins[0].FullName --version",

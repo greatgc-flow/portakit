@@ -154,6 +154,8 @@ class OfflinePluginTests(unittest.TestCase):
         self.assertEqual([path for prefix in (plugins.kit.core.PLUGIN_STAGE_PREFIX, plugins.kit.core.PLUGIN_ARCHIVE_PREFIX)
                           for path in self.root.glob(prefix + "*" + plugins.kit.core.INSTALLER_TEMP_SUFFIX)], [])
         self.assertEqual(list(self.root.glob(plugins.kit.core.PLUGIN_STAGE_PREFIX + "*")), [])
+        # Broad legacy-spelled sweep: no plugin temp leftover of any kind.
+        self.assertEqual(list(self.root.glob(".portakit-plugin-*.tmp")), [])
 
     def test_idempotent_receipt_skips_only_intact_plugin(self):
         host = self.make_host()

@@ -107,6 +107,16 @@ class KitTests(unittest.TestCase):
         p = kit.create_plan(kit.make_kit("sample", ids, self.pins, self.known), self.root)
         kit.check_prerequisite(self.make("7zr", "7zip"), p)
 
+    def test_7zip_alone_accepts_matching_installed_prerequisite(self):
+        k = self.make("7zip")
+        plan = kit.create_plan(k, self.root)
+        pin = self.pins["7zr"]
+        (self.root / pin["dest"]).mkdir(parents=True)
+        (self.root / pin["dest"] / "7zr.exe").write_bytes(b"MZ")
+        (self.root / ".portakit-state.json").write_text(json.dumps(
+            {"7zr": {key: pin[key] for key in ("version", "sha256", "dest")}}), encoding="utf-8")
+        kit.check_prerequisite(k, plan)
+
     def test_7zip_alone_requires_managed_prerequisite(self):
         k = self.make("7zip")
         plan = kit.create_plan(k, self.root)

@@ -345,8 +345,8 @@ jobs:
               $id = $pin.Id
               $fileName = $pin.Filename
               $assetPath = Join-Path $approved $fileName
-              Invoke-WebRequest -Uri $pin.url -OutFile $assetPath -UseBasicParsing
-              if ((Get-FileHash -LiteralPath $assetPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $pin.sha256) {
+              Invoke-WebRequest -Uri $pin.Url -OutFile $assetPath -UseBasicParsing
+              if ((Get-FileHash -LiteralPath $assetPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $pin.Sha256) {
                 throw "Official vendor artifact SHA mismatch: $id"
               }
               Write-Host "VENDOR ASSET HASH VERIFIED: $id ($((Get-Item -LiteralPath $assetPath).Length) bytes)"

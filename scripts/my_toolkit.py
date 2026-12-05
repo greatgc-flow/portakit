@@ -417,7 +417,7 @@ def check_prerequisite(kit, plan):
         record = installed.get(extractor)
         if (not isinstance(record, dict) or
                 any(record.get(key) != pin[key] for key in ("version", "sha256", "dest")) or
-                not (Path(plan["root"]) / pin["dest"] / core.EXECUTABLES[extractor]).is_file()):
+                not (Path(plan["root"]) / pin["dest"] / core.SFX_PREREQUISITE_EXE).is_file()):
             raise KitError("7zip requires separately installed, matching pinned 7zr; "
                            "include --tool 7zr and create a new kit")
 

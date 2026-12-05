@@ -14,7 +14,6 @@ PortaKit integration: 4.1.0-ps2
 - Package source-generated runtime bytes reproducibly; pin archive SHA-256 and immutable commit URL.
 - Keep real-application and actual PS2 measurements out of scope, with no export requirement.
 
-Build: python tools/aegis/dev_build.py
-Runtime ZIP: python -I scripts/build_aegis_package.py
-Check checked-in ZIP: python -I scripts/build_aegis_package.py --check
+Build runtime files and ZIP: python -I scripts/build_aegis_package.py
+Check parts, runtime files, ZIP and catalog pin: python -IB scripts/build_aegis_package.py --check
 The current PR/CI artifacts are authoritative for integration results; historical counts above are provenance only.

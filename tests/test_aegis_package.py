@@ -160,7 +160,7 @@ class AegisPackageTests(unittest.TestCase):
             package.build_package(self.source)
 
     def test_unlisted_part_fails_check(self):
-        (self.source / "parts" / "Extra.ps1").write_bytes(b"function Get-Extra { 1 }\r\n")
+        (self.source / "parts" / "Extra.PS1").write_bytes(b"function Get-Extra { 1 }\r\n")
         code, _, error = self.invoke("--check")
         self.assertEqual(code, 1)
         self.assertIn("Extra", error)
@@ -207,16 +207,31 @@ class RepositoryAegisPackageTests(unittest.TestCase):
             code = package.main(["--check", "--verify-pin-commit"])
         self.assertEqual(code, 0, err.getvalue())
 
-    def test_check_entry_points_do_not_write_bytecode(self):
+    def test_check_entry_points_do_not_write_repository_bytecode(self):
+        # The standard library may cache its own modules; the repository modules must not.
         for script in ("scripts/build_aegis_package.py", "tools/aegis/dev_build.py"):
             cache = Path(tempfile.mkdtemp())
             self.addCleanup(shutil.rmtree, cache, True)
-            result = subprocess.run([sys.executable, "-I", "-X", f"pycache_prefix={cache}", "-c",
-                                     "import runpy, sys; sys.argv = [sys.argv[0], '--check']; "
-                                     f"runpy.run_path({str(REPO / script)!r}, run_name='__main__')"],
+            result = subprocess.run([sys.executable, "-I", "-X", f"pycache_prefix={cache}",
+                                     str(REPO / script), "--check"],
                                     capture_output=True, timeout=120)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(list(cache.rglob("*.pyc")), [], script)
+            written = [path.name for path in cache.rglob("*.pyc")
+                       if path.name.startswith(("build_aegis_package.", "package_layout."))]
+            self.assertEqual(written, [], script)
+
+    def test_reused_version_with_new_digest_is_rejected(self):
+        catalog = (REPO / "catalog.json").read_bytes()
+        pin = next(row for row in json.loads(catalog)["tools"] if row["id"] == "aegis")
+        package.check_version_reuse(catalog, pin["version"], pin["sha256"])
+        package.check_version_reuse(catalog, "9.9.9-ps2", "0" * 64)
+        with self.assertRaisesRegex(package.PackageError, "new version"):
+            package.check_version_reuse(catalog, pin["version"], "0" * 64)
+
+    def test_verify_pin_commit_requires_check(self):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+            package.main(["--verify-pin-commit"])
+        self.assertEqual(raised.exception.code, 2)
 
 
 if __name__ == "__main__":

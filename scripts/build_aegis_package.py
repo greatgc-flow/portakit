@@ -130,7 +130,7 @@ def installer_constants():
 
 def generated_files(source, version):
     constants = installer_constants()
-    present = {path.stem for path in (source / "parts").glob("*.ps1")}
+    present = {path.stem for path in (source / "parts").iterdir() if path.suffix.lower() == ".ps1"}
     if present != set(PARTS):
         raise PackageError("Aegis parts do not match the ordered PARTS list: "
                            + ", ".join(sorted(present ^ set(PARTS))))
@@ -240,7 +240,7 @@ def check_catalog(catalog, version, digest):
     raise PackageError("Aegis catalog pin does not match the generated release version, URL or ZIP SHA-256")
 
 
-def check_pinned_commit(url, digest):
+def check_pinned_commit(url, version, digest):
     """Require the pinned commit on HEAD's history and its ZIP blob to match (needs full history)."""
     parts = url.split("/")
     commit, path = parts[5], "/".join(parts[6:])
@@ -256,6 +256,25 @@ def check_pinned_commit(url, digest):
     if hashlib.sha256(blob).hexdigest() != digest:
         raise PackageError("The ZIP at the pinned commit differs from the generated ZIP; "
                            "a payload change needs a new version and pin")
+    try:
+        previous = subprocess.run(git + ["show", "HEAD^1:" + installer_constants()["CATALOG_NAME"]],
+                                  capture_output=True, timeout=60, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return  # first commit or catalog added here: nothing published before
+    check_version_reuse(previous, version, digest)
+
+
+def check_version_reuse(previous_catalog, version, digest):
+    """A published version is immutable: the previous pin of the same version must keep its digest."""
+    try:
+        rows = json.loads(previous_catalog)["tools"]
+    except (KeyError, TypeError, ValueError):
+        return
+    for row in rows if isinstance(rows, list) else ():
+        if (isinstance(row, dict) and row.get("id") == "aegis" and row.get("version") == version
+                and row.get("sha256") != digest):
+            raise PackageError(f"Aegis {version} was published with a different ZIP; "
+                               "a payload change needs a new version")
 
 
 def write_generated(output, data):
@@ -281,6 +300,8 @@ def main(argv=None):
     parser.add_argument("--verify-pin-commit", action="store_true",
                         help="with --check, verify the pinned commit and ZIP blob in git history")
     args = parser.parse_args(argv)
+    if args.verify_pin_commit and not args.check:
+        parser.error("--verify-pin-commit requires --check")
     try:
         version, generated, data = build_package(args.source_dir)
         output = (args.output or REPO / "assets" / "aegis" /
@@ -297,7 +318,7 @@ def main(argv=None):
             catalog = args.catalog or REPO / installer_constants()["CATALOG_NAME"]
             url = check_catalog(catalog.absolute(), version, digest)
             if args.verify_pin_commit:
-                check_pinned_commit(url, digest)
+                check_pinned_commit(url, version, digest)
         else:
             stale = [path for path, expected in files.items() if not matches_file(path, expected)]
             for path in stale:

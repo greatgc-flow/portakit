@@ -157,15 +157,14 @@ def review(path, read=input):
         report = dict(baseline, mode="HUMAN_SELF_REPORT",
                       outcome=result, checks=choices,
                       observedUtc=datetime.now(timezone.utc).isoformat())
-        created = False
+        identity = None
         try:
-            with output.open("x", encoding="utf-8", newline="\n") as stream:
-                created = True
+            with kit.core.open_exclusive(output) as stream:
+                identity = kit.core.created_output_identity(os.fstat(stream.fileno()))
                 json.dump(report, stream, ensure_ascii=False, indent=2)
                 stream.write("\n")
         except BaseException:
-            if created and output.exists():
-                output.unlink()
+            kit.core.cleanup_own_output(output, identity, strict=True)
             raise
         for line in summary_lines(report):
             evidence.emit(line)

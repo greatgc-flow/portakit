@@ -271,7 +271,7 @@ class Echo:
         core.check_links(self.file)
         self.file.parent.mkdir(parents=True, exist_ok=True)
         core.check_links(self.file)
-        self.stream = self.file.open("x", encoding="utf-8", newline="\n")
+        self.stream = core.open_exclusive(self.file)
 
     def line(self, message):
         line = str(message)

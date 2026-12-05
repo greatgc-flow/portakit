@@ -736,22 +736,22 @@ class EvidenceChainTests(unittest.TestCase):
     def test_unknown_file_id_cannot_delete_foreign_evidence(self):
         """The legacy cross-check writer must share the safe cleanup rule."""
         unknown = mock.Mock(st_dev=7, st_ino=0, st_mode=0o100600)
-        self.assertIsNone(chain.created_identity(unknown))
+        self.assertIsNone(chain.core.created_output_identity(unknown))
         foreign = self.base / "foreign-unknown-id.json"
         foreign.write_bytes(b"FOREIGN-MUST-SURVIVE")
         with mock.patch.object(chain.source.kit.core, "check_links"), \
                 mock.patch.object(Path, "stat", return_value=unknown):
-            chain.cleanup_created(foreign, (7, 0))
+            chain.core.cleanup_own_output(foreign, (7, 0))
         self.assertEqual(foreign.read_bytes(), b"FOREIGN-MUST-SURVIVE")
 
     def test_cleanup_skips_replaced_output_file(self):
         self.build()
         path = self.base / "foreign-new.json"
         path.write_text("old", encoding="utf-8")
-        original_identity = chain.created_identity(path.stat())
+        original_identity = chain.core.created_output_identity(path.stat())
         path.unlink()
         path.mkdir()
-        chain.cleanup_created(path, original_identity)
+        chain.core.cleanup_own_output(path, original_identity)
         self.assertTrue(path.is_dir())
 
 

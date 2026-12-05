@@ -9,11 +9,9 @@ import argparse
 import hashlib
 from urllib.parse import urlsplit, unquote
 from datetime import datetime
-import msvcrt
 import os
 from pathlib import Path
 import re
-import stat
 import sys
 import uuid
 
@@ -208,42 +206,13 @@ def create_plan(names, include, exclude, root, manifest=MANIFEST, *,
     return {"selected": list(names), "root": str(root), "tools": operations}
 
 
-def created_output_identity(info):
-    """Capture (device, file ID) while the output's own handle is open.
-
-    Used only to recognize files created by the current evidence operation.
-    A zero file ID cannot distinguish a replaced file; do not clean it up.
-    This is a cautious best-effort cleanup guard, not an atomic Windows lock.
-    """
-    return None if info.st_ino == 0 else (info.st_dev, info.st_ino)
-
-
-def cleanup_own_output(path, identity):
-    """Best-effort remove only a regular output with its original identity.
-
-    A competing writer's existing or replaced file must remain untouched.
-    Fail closed on reparse/link checks; never follow an unknown replacement.
-    """
-    if identity is None:
-        return
-    candidate = Path(path)
-    try:
-        core.check_links(candidate)
-        current = candidate.stat()
-        if (stat.S_ISREG(current.st_mode) and
-                created_output_identity(current) == identity):
-            candidate.unlink()
-    except (OSError, core.PortakitError):
-        pass
-
-
 class Evidence:
     """Copy each displayed line exactly to a new local UTF-8 audit log."""
     def __init__(self, path):
         self.path = Path(path)
         core.check_links(self.path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.stream = self.path.open("x", encoding="utf-8", newline="\n")
+        self.stream = core.open_exclusive(self.path)
 
     def emit(self, message):
         message = str(message)
@@ -261,29 +230,11 @@ class Evidence:
         self.close()
 
 
-class BatchLock:
+class BatchLock(core.Win32ByteLock):
     """Second byte-0 lock serializes entire category runs, not just individual tools."""
     def __init__(self, root):
-        self.path = root / core.TOOLSET_LOCK_NAME
-        self.fd = None
-
-    def __enter__(self):
-        core.check_links(self.path)
-        fd = os.open(str(self.path), os.O_CREAT | os.O_RDWR | os.O_BINARY)
-        try:
-            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-        except OSError as exc:
-            os.close(fd)
-            raise ToolsetError("Another toolset operation is already in progress") from exc
-        self.fd = fd
-        return self
-
-    def __exit__(self, *_):
-        try:
-            os.lseek(self.fd, 0, 0)
-            msvcrt.locking(self.fd, msvcrt.LK_UNLCK, 1)
-        finally:
-            os.close(self.fd)
+        super().__init__(root / core.TOOLSET_LOCK_NAME,
+                         lambda: ToolsetError("Another toolset operation is already in progress"))
 
 
 def verify_offline_assets(rows, archive_dir, *, load_catalog=core.load_catalog):

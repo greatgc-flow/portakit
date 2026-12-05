@@ -19,6 +19,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import xan_zip_preflight as source  # noqa: E402
 import csv_operator_smoke as smoke  # noqa: E402
+import portakit as core  # noqa: E402
 
 MAX_REPORT_BYTES = 1024 * 1024
 MAX_FIXTURE_BYTES = 32 * 1024 * 1024
@@ -62,24 +63,6 @@ def file_signature(info):
             info.st_mtime_ns)
 
 
-def created_identity(info):
-    """Use shared cleanup identity rules; unknown file IDs must not unlink."""
-    return source.kit.sets.created_output_identity(info)
-
-
-def cleanup_created(path, identity):
-    """Only unlink our own new regular file, never a later/foreign replacement."""
-    if identity is None:
-        return
-    try:
-        source.kit.core.check_links(path)
-        info = path.stat()
-        if stat.S_ISREG(info.st_mode) and created_identity(info) == identity:
-            path.unlink()
-    except (OSError, source.kit.core.PortakitError):
-        pass
-
-
 def read_file(path, bound):
     """Read one bounded regular file; fail closed on detectable replacement."""
     target = Path(path).absolute()
@@ -108,26 +91,13 @@ def read_file(path, bound):
     return data
 
 
-def unique_json_pairs(pairs):
-    """Reject ambiguous duplicate keys at every JSON object depth."""
-    result = {}
-    for key, value in pairs:
-        require(key not in result, "Duplicate JSON evidence key: " + key)
-        result[key] = value
-    return result
-
-
-def reject_json_constant(value):
-    """Python's JSON decoder otherwise accepts non-standard NaN/Infinity."""
-    raise EvidenceError("Non-finite JSON evidence value: " + value)
-
-
 def read_json(path):
     try:
-        return json.loads(
-            read_file(path, MAX_REPORT_BYTES).decode("utf-8"),
-            object_pairs_hook=unique_json_pairs,
-            parse_constant=reject_json_constant)
+        return core.strict_json_loads(read_file(path, MAX_REPORT_BYTES).decode("utf-8"))
+    except core.DuplicateJSONKey as exc:
+        raise EvidenceError("Duplicate JSON evidence key: " + exc.key) from exc
+    except core.NonfiniteJSONValue as exc:
+        raise EvidenceError("Non-finite JSON evidence value: " + exc.token) from exc
     except (UnicodeError, ValueError) as exc:
         raise EvidenceError("Invalid UTF-8 JSON evidence: " + str(exc)) from exc
 
@@ -493,17 +463,17 @@ def emit(result, out=None, *, smoke_dir=None):
     # In particular, a log collision must NEVER unlink that other writer's log.
     json_identity = log_identity = None
     try:
-        with target.open("x", encoding="utf-8", newline="\n") as handle:
-            json_identity = created_identity(os.fstat(handle.fileno()))
+        with core.open_exclusive(target) as handle:
+            json_identity = core.created_output_identity(os.fstat(handle.fileno()))
             json.dump(result, handle, ensure_ascii=False, indent=2)
             handle.write("\n")
         with source.kit.sets.Evidence(log) as evidence:
-            log_identity = created_identity(os.fstat(evidence.stream.fileno()))
+            log_identity = core.created_output_identity(os.fstat(evidence.stream.fileno()))
             for line in lines:
                 evidence.emit(line)
     except BaseException:
-        cleanup_created(log, log_identity)
-        cleanup_created(target, json_identity)
+        core.cleanup_own_output(log, log_identity)
+        core.cleanup_own_output(target, json_identity)
         raise
 
 

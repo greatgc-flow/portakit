@@ -140,7 +140,7 @@ def prepare(out_dir):
     for name, data in cases.items():
         dest = folder / name
         kit.core.check_links(dest)
-        with dest.open("xb") as stream:
+        with kit.core.open_exclusive(dest, binary=True) as stream:
             stream.write(data)
         kit.core.check_links(dest)
         if dest.read_bytes() != data:

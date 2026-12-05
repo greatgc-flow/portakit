@@ -2,10 +2,10 @@
 
 import argparse
 import configparser
+from contextlib import contextmanager
 import hashlib
 import http.client
 import json
-import msvcrt
 import os
 from pathlib import Path
 import re
@@ -20,6 +20,9 @@ import uuid
 import zipfile
 import zlib
 import xml.etree.ElementTree as ET
+
+if os.name == "nt":
+    import msvcrt
 
 
 INSTALLER_PREFIX = ".portakit"
@@ -199,6 +202,18 @@ def validate_recommended(config):
         destinations.add(parts[1].lower())
 
 
+class DuplicateJSONKey(ValueError):
+    def __init__(self, key):
+        self.key = key
+        super().__init__("Duplicate JSON key: " + key)
+
+
+class NonfiniteJSONValue(ValueError):
+    def __init__(self, token):
+        self.token = token
+        super().__init__("Nonstandard JSON numeric token: " + token)
+
+
 def strict_json_pairs(pairs):
     """Reject duplicate members anywhere in trusted-selection JSON.
 
@@ -208,14 +223,14 @@ def strict_json_pairs(pairs):
     values = {}
     for name, value in pairs:
         if name in values:
-            raise ValueError("Duplicate JSON key: " + name)
+            raise DuplicateJSONKey(name)
         values[name] = value
     return values
 
 
 def reject_nonfinite_json(value):
     """Python accepts NaN/Infinity by default; these are invalid JSON."""
-    raise ValueError("Nonstandard JSON numeric token: " + value)
+    raise NonfiniteJSONValue(value)
 
 
 def strict_json_loads(text):
@@ -578,20 +593,53 @@ def read_state(root):
         raise PortakitError("state", f"state: {exc}") from exc
 
 
+def open_exclusive(path, *, binary=False, encoding="utf-8", newline="\n"):
+    """Create a new output; the caller owns path validation and directory setup."""
+    path = Path(path)
+    if binary:
+        return path.open("xb")
+    return path.open("x", encoding=encoding, newline=newline)
+
+
+def created_output_identity(info):
+    """Use fstat on the creation handle to capture a usable file ID."""
+    return None if info.st_ino == 0 else (info.st_dev, info.st_ino)
+
+
+def cleanup_own_output(path, identity, *, strict=False):
+    """Remove a regular file only if it still has the captured identity."""
+    if identity is None:
+        return
+    candidate = Path(path)
+    try:
+        check_links(candidate)
+        current = candidate.stat()
+        if stat.S_ISREG(current.st_mode) and created_output_identity(current) == identity:
+            candidate.unlink()
+    except (FileNotFoundError, PortakitError):
+        pass
+    except OSError:
+        if strict:
+            raise
+
+
 def write_state(root, state):
     target = Path(root) / STATE_NAME
     temporary = target.with_name(state_temp_name(uuid.uuid4().hex))
     check_links(target)
     check_links(temporary)
+    identity = None
     try:
-        with temporary.open("x", encoding="utf-8") as out:
+        with open_exclusive(temporary, newline=None) as out:
+            identity = created_output_identity(os.fstat(out.fileno()))
             json.dump(state, out, indent=2)
             out.write("\n")
         check_links(target)
         check_links(temporary)
         os.replace(temporary, target)
-    finally:
-        temporary.unlink(missing_ok=True)
+    except BaseException:
+        cleanup_own_output(temporary, identity, strict=True)
+        raise
 
 
 def reject_links(path):
@@ -817,6 +865,45 @@ def check_dest_kind(dest):
         raise PortakitError("state", f"{dest} is a file or link, not a directory")
 
 
+def recover_backup(dest, old, both_exist):
+    has_dest, has_old = os.path.lexists(dest), os.path.lexists(old)
+    if has_dest and has_old:
+        raise PortakitError("state", f"{dest} and {old} both exist; {both_exist}")
+    if has_old:
+        check_links(old)
+        rename(old, dest)
+    check_dest_kind(dest)
+
+
+@contextmanager
+def staged_commit(root, stage, dest, old, identifier):
+    """Promote a prepared stage and commit its receipt before deleting the backup."""
+    moved_old = False
+
+    def promote(state, *, require_dest=False):
+        nonlocal moved_old
+        staged = False
+        try:
+            if require_dest or os.path.lexists(dest):
+                rename(dest, old)
+                moved_old = True
+            rename(stage, dest)
+            staged = True
+            write_state(root, state)
+        except BaseException:
+            rollback(dest, old, staged, moved_old)
+            raise
+
+    # Callers finish their own temporary cleanup before we remove the backup.
+    yield promote
+    if moved_old:
+        try:
+            remove_tree(old)
+        except OSError:
+            print(f"warning: could not delete {old}; delete it before the next operation on {identifier}",
+                  file=sys.stderr)
+
+
 def deploy(tool, root, state, downloader, update_mode, recommended=False):
     identifier = tool["id"]
     name = tool["dest"]
@@ -824,48 +911,36 @@ def deploy(tool, root, state, downloader, update_mode, recommended=False):
     dl = root / download_name(identifier)
     stage = root / INSTALLER_STAGE_TEMPLATE.format(identifier)
     entry = dict(version=tool["version"], sha256=tool["sha256"].lower(), dest=name)
-    moved_old = staged = False
     for temporary in (dl, stage):
         check_links(temporary)
-    try:
-        if tool["artifact"] == "sfx7z":
-            # Refuse absent or modified prerequisite BEFORE any network download.
-            trusted_sfx_extractor(root)
-        for leftover in (dl, stage):
-            if os.path.lexists(leftover):
-                remove_tree(leftover)
-        fetch_archive(tool, dl, downloader)
-        stage.mkdir()
-        extract(dl, tool, stage)
-        if recommended:
-            stage_recommended(tool, stage, root, downloader)
-        if update_mode:
-            preserve_paths(tool, dest, stage)
-            preserve_missing_paths(tool, dest, stage)
-        if os.path.lexists(dest):
-            rename(dest, old)
-            moved_old = True
-        rename(stage, dest)
-        staged = True
-        write_state(root, dict(state, **{identifier: entry}))
-    except BaseException as exc:
-        rollback(dest, old, staged, moved_old)
-        if isinstance(exc, PortakitError) or not isinstance(exc, Exception):
-            raise
-        raise PortakitError("state", f"{'update' if update_mode else 'install'}: {exc}") from exc
-    finally:
-        for leftover in (dl, stage):
-            try:
+    with staged_commit(root, stage, dest, old, identifier) as promote:
+        try:
+            if tool["artifact"] == "sfx7z":
+                # Refuse absent or modified prerequisite BEFORE any network download.
+                trusted_sfx_extractor(root)
+            for leftover in (dl, stage):
                 if os.path.lexists(leftover):
                     remove_tree(leftover)
-            except OSError:
-                pass
-    if moved_old:
-        try:
-            remove_tree(old)
-        except OSError:
-            print(f"warning: could not delete {old}; delete it before the next operation on {identifier}",
-                  file=sys.stderr)
+            fetch_archive(tool, dl, downloader)
+            stage.mkdir()
+            extract(dl, tool, stage)
+            if recommended:
+                stage_recommended(tool, stage, root, downloader)
+            if update_mode:
+                preserve_paths(tool, dest, stage)
+                preserve_missing_paths(tool, dest, stage)
+            promote(dict(state, **{identifier: entry}))
+        except Exception as exc:
+            if isinstance(exc, PortakitError):
+                raise
+            raise PortakitError("state", f"{'update' if update_mode else 'install'}: {exc}") from exc
+        finally:
+            for leftover in (dl, stage):
+                try:
+                    if os.path.lexists(leftover):
+                        remove_tree(leftover)
+                except OSError:
+                    pass
     return dict(id=identifier, version=tool["version"], dest=str(dest), changed=True)
 
 
@@ -900,14 +975,8 @@ def update(tool, root, downloader=None, *, state=None):
     if installed["dest"] != tool["dest"]:
         raise PortakitError("state", f"{identifier}: dest changed; remove {identifier} and install again")
     dest, old = dest_paths(root, installed["dest"])
-    has_dest, has_old = os.path.lexists(dest), os.path.lexists(old)
-    if has_dest and has_old:
-        raise PortakitError("state", f"{dest} and {old} both exist; if {dest} is good delete {old}, "
-                            f"else delete {dest} and rename {old} to {dest}")
-    if has_old:
-        check_links(old)
-        rename(old, dest)
-    check_dest_kind(dest)
+    recover_backup(dest, old, f"if {dest} is good delete {old}, "
+                   f"else delete {dest} and rename {old} to {dest}")
     sha256 = tool["sha256"].lower()
     if (os.path.lexists(dest) and installed.get("version") == tool["version"]
             and installed.get("sha256") == sha256):
@@ -937,44 +1006,28 @@ def configure(tool, root, downloader=None, *, state=None):
             or installed.get("sha256") != tool["sha256"].lower()):
         raise PortakitError("state", f"{identifier}: catalog pin changed; update {identifier} first")
     dest, old = dest_paths(root, tool["dest"])
-    has_dest, has_old = os.path.lexists(dest), os.path.lexists(old)
-    if has_dest and has_old:
-        raise PortakitError("state", f"{dest} and {old} both exist; recover manually before configure")
-    if has_old:
-        check_links(old)
-        rename(old, dest)
-    check_dest_kind(dest)
+    recover_backup(dest, old, "recover manually before configure")
     if not dest.is_dir():
         raise PortakitError("state", f"{identifier}: installed folder missing; update to repair")
     reject_links(dest)
     stage = root / INSTALLER_STAGE_TEMPLATE.format(identifier)
     check_links(stage)
-    moved_old = staged = False
-    try:
-        if os.path.lexists(stage):
-            remove_tree(stage)
-        shutil.copytree(dest, stage)
-        changed = stage_recommended(tool, stage, root, downloader, existing=True)
-        if not changed:
-            return dict(id=identifier, version=tool["version"], dest=str(dest), changed=False)
-        rename(dest, old)
-        moved_old = True
-        rename(stage, dest)
-        staged = True
-        write_state(root, state)
-    except BaseException as exc:
-        rollback(dest, old, staged, moved_old)
-        if isinstance(exc, PortakitError) or not isinstance(exc, Exception):
-            raise
-        raise PortakitError("state", f"configure: {exc}") from exc
-    finally:
-        if os.path.lexists(stage):
-            remove_tree(stage)
-    try:
-        remove_tree(old)
-    except OSError:
-        print(f"warning: could not delete {old}; delete it before the next operation on {identifier}",
-              file=sys.stderr)
+    with staged_commit(root, stage, dest, old, identifier) as promote:
+        try:
+            if os.path.lexists(stage):
+                remove_tree(stage)
+            shutil.copytree(dest, stage)
+            changed = stage_recommended(tool, stage, root, downloader, existing=True)
+            if not changed:
+                return dict(id=identifier, version=tool["version"], dest=str(dest), changed=False)
+            promote(state, require_dest=True)
+        except Exception as exc:
+            if isinstance(exc, PortakitError):
+                raise
+            raise PortakitError("state", f"configure: {exc}") from exc
+        finally:
+            if os.path.lexists(stage):
+                remove_tree(stage)
     return dict(id=identifier, version=tool["version"], dest=str(dest), changed=True)
 
 
@@ -1006,11 +1059,13 @@ def remove(identifier, root, *, state=None):
     return dict(id=identifier)
 
 
-class RootLock:
-    """Byte-0 root lock. Windows releases it if the process dies."""
+class Win32ByteLock:
+    """Nonblocking lock on byte 0. Windows releases it if the process dies."""
 
-    def __init__(self, root):
-        self.path = Path(root) / ROOT_LOCK_NAME
+    def __init__(self, path, busy_error, *, ignore_unlock_error=False):
+        self.path = path
+        self.busy_error = busy_error
+        self.ignore_unlock_error = ignore_unlock_error
         self.fd = None
 
     def __enter__(self):
@@ -1020,7 +1075,7 @@ class RootLock:
             msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
         except OSError as exc:
             os.close(fd)
-            raise PortakitError("busy", f"another portakit holds {self.path}") from exc
+            raise self.busy_error() from exc
         self.fd = fd
         return self
 
@@ -1029,8 +1084,19 @@ class RootLock:
             os.lseek(self.fd, 0, 0)
             msvcrt.locking(self.fd, msvcrt.LK_UNLCK, 1)
         except OSError:
-            pass
-        os.close(self.fd)
+            if not self.ignore_unlock_error:
+                raise
+        finally:
+            os.close(self.fd)
+
+
+class RootLock(Win32ByteLock):
+    """Serialize one core mutation within the managed root."""
+
+    def __init__(self, root):
+        path = Path(root) / ROOT_LOCK_NAME
+        super().__init__(path, lambda: PortakitError("busy", f"another portakit holds {path}"),
+                         ignore_unlock_error=True)
 
 
 def cleanup_temps(root):
@@ -1200,7 +1266,7 @@ def main(argv=None, downloader=None):
             # created; no default log, no mkdir, no overwrite or reparse path.
             check_links(args.log_file)
             check_evidence_location(args.log_file, args.root, command)
-            evidence = args.log_file.open("x", encoding="utf-8", newline="\n")
+            evidence = open_exclusive(args.log_file)
             sys.stdout = _ConsoleTee(original_stdout, evidence)
             sys.stderr = _ConsoleTee(original_stderr, evidence)
         if (command == "list") != (args.id is None):

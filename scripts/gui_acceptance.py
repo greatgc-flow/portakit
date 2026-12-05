@@ -129,7 +129,7 @@ def ensure_evidence_path(root, evidence):
 
 class Evidence:
     def __init__(self, path):
-        self.file = (path / "console.log").open("x", encoding="utf-8", newline="\n")
+        self.file = core.open_exclusive(path / "console.log")
 
     def print(self, message):
         message = str(message)
@@ -254,7 +254,7 @@ def run(args, *, read_input=input, launcher=subprocess.Popen):
             emit.print("STATUS: " + ident + " = " + row["status"] +
                        (": " + row["note"] if row["note"] else ""))
         emit.print("EVERYTHING_SERVICE_AFTER: " + service_status())
-        with (evidence / "results.csv").open("x", encoding="utf-8-sig", newline="") as f:
+        with core.open_exclusive(evidence / "results.csv", encoding="utf-8-sig", newline="") as f:
             w = csv.DictWriter(f, fieldnames=FIELDS)
             w.writeheader()
             w.writerows(rows)

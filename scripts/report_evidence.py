@@ -12,7 +12,8 @@ import json
 import os
 from pathlib import Path
 
-import my_toolkit as kit
+from toolsets import Evidence
+import portakit as core
 
 
 def emit_json_report(report, lines, output, *, error_type, collision_message):
@@ -31,23 +32,23 @@ def emit_json_report(report, lines, output, *, error_type, collision_message):
     """
     target = Path(output).absolute()
     log = target.with_suffix(".log")
-    kit.core.check_links(target)
-    kit.core.check_links(log)
+    core.check_links(target)
+    core.check_links(log)
     if target == log or os.path.lexists(target) or os.path.lexists(log):
         raise error_type(collision_message)
 
     target.parent.mkdir(parents=True, exist_ok=True)
     # Parent creation can change path identities; validate again before open.
-    kit.core.check_links(target)
-    kit.core.check_links(log)
+    core.check_links(target)
+    core.check_links(log)
 
     json_identity = log_identity = None
     try:
-        with kit.sets.Evidence(log) as transcript:
-            log_identity = kit.sets.created_output_identity(
+        with Evidence(log) as transcript:
+            log_identity = core.created_output_identity(
                 os.fstat(transcript.stream.fileno()))
-            with target.open("x", encoding="utf-8", newline="\n") as stream:
-                json_identity = kit.sets.created_output_identity(
+            with core.open_exclusive(target) as stream:
+                json_identity = core.created_output_identity(
                     os.fstat(stream.fileno()))
                 json.dump(report, stream, indent=2, ensure_ascii=False)
                 stream.write("\n")
@@ -55,6 +56,6 @@ def emit_json_report(report, lines, output, *, error_type, collision_message):
                 transcript.emit(line)
             transcript.emit("REPORT: " + str(target))
     except BaseException:
-        kit.sets.cleanup_own_output(log, log_identity)
-        kit.sets.cleanup_own_output(target, json_identity)
+        core.cleanup_own_output(log, log_identity)
+        core.cleanup_own_output(target, json_identity)
         raise

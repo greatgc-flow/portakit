@@ -7,7 +7,6 @@ import hashlib
 import importlib.util
 import json
 import re
-import sys
 from pathlib import Path
 from unittest import mock
 import zipfile
@@ -17,15 +16,14 @@ import support as fixtures
 
 CORE = fixtures.pk
 REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO / "tools" / "aegis"))
-from dev_build import release_version
-from package_layout import release_name
-
-ARCHIVE = REPO / "assets" / "aegis" / (release_name(release_version()) + ".zip")
 SPEC = importlib.util.spec_from_file_location(
     "my_toolkit_aegis_test", REPO / "scripts" / "my_toolkit.py")
 kit = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(kit)
+from tools.aegis.dev_build import release_version
+from tools.aegis.package_layout import release_name
+
+ARCHIVE = REPO / "assets" / "aegis" / (release_name(release_version()) + ".zip")
 
 
 def snapshot(directory):

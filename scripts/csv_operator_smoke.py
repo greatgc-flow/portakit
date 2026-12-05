@@ -103,10 +103,10 @@ def prepare_fixtures(folder, rows):
         raise SmokeError("rows must be an integer between 1 and " + str(MAX_ROWS))
     edge = folder / "edge.csv"
     bulk = folder / "bulk.csv"
-    with edge.open("x", encoding="utf-8", newline="") as out:
+    with kit.core.open_exclusive(edge, newline="") as out:
         writer = csv.writer(out, lineterminator="\r\n")
         writer.writerows(EDGE_ROWS)
-    with bulk.open("x", encoding="utf-8", newline="") as out:
+    with kit.core.open_exclusive(bulk, newline="") as out:
         writer = csv.writer(out, lineterminator="\r\n")
         writer.writerow(EDGE_ROWS[0])
         for n in range(1, rows + 1):
@@ -403,18 +403,18 @@ def emit(folder, result):
     json_identity = log_identity = None
     try:
         with kit.sets.Evidence(log) as evidence:
-            log_identity = kit.sets.created_output_identity(
+            log_identity = kit.core.created_output_identity(
                 os.fstat(evidence.stream.fileno()))
-            with target.open("x", encoding="utf-8", newline="\n") as out:
-                json_identity = kit.sets.created_output_identity(
+            with kit.core.open_exclusive(target) as out:
+                json_identity = kit.core.created_output_identity(
                     os.fstat(out.fileno()))
                 json.dump(result, out, indent=2, ensure_ascii=False)
                 out.write("\n")
             for line in report_lines(result):
                 evidence.emit(line)
     except BaseException:
-        kit.sets.cleanup_own_output(log, log_identity)
-        kit.sets.cleanup_own_output(target, json_identity)
+        kit.core.cleanup_own_output(log, log_identity)
+        kit.core.cleanup_own_output(target, json_identity)
         raise
 
 

@@ -367,10 +367,10 @@ def save_new(data, path, log_file=None):
     kit_identity = log_identity = None
     try:
         with sets.Evidence(logfile) as log:
-            log_identity = sets.created_output_identity(
+            log_identity = core.created_output_identity(
                 os.fstat(log.stream.fileno()))
-            with target.open("x", encoding="utf-8", newline="\n") as out:
-                kit_identity = sets.created_output_identity(
+            with core.open_exclusive(target) as out:
+                kit_identity = core.created_output_identity(
                     os.fstat(out.fileno()))
                 json.dump(data, out, indent=2, ensure_ascii=False)
                 out.write("\n")
@@ -385,8 +385,8 @@ def save_new(data, path, log_file=None):
                          ", ".join(x["id"] for x in data["pluginSelections"]))
             log.emit("NO INSTALL / NO NETWORK / NO SYSTEM CHANGES")
     except BaseException:
-        sets.cleanup_own_output(logfile, log_identity)
-        sets.cleanup_own_output(target, kit_identity)
+        core.cleanup_own_output(logfile, log_identity)
+        core.cleanup_own_output(target, kit_identity)
         raise
 
 

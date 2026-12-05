@@ -83,10 +83,10 @@ def create_manifest_file(data, path, log=None):
     manifest_identity = log_identity = None
     try:
         with kit.sets.Evidence(evidence_path) as ev:
-            log_identity = kit.sets.created_output_identity(
+            log_identity = kit.core.created_output_identity(
                 os.fstat(ev.stream.fileno()))
-            with target.open("x", encoding="utf-8", newline="\n") as f:
-                manifest_identity = kit.sets.created_output_identity(
+            with kit.core.open_exclusive(target) as f:
+                manifest_identity = kit.core.created_output_identity(
                     os.fstat(f.fileno()))
                 json.dump(data, f, indent=2, ensure_ascii=False)
                 f.write("\n")
@@ -99,8 +99,8 @@ def create_manifest_file(data, path, log=None):
     except BaseException:
         # Exclusive-create races must NEVER remove an unrelated manifest.
         # A late log/JSON failure discards only outputs owned by this call.
-        kit.sets.cleanup_own_output(evidence_path, log_identity)
-        kit.sets.cleanup_own_output(target, manifest_identity)
+        kit.core.cleanup_own_output(evidence_path, log_identity)
+        kit.core.cleanup_own_output(target, manifest_identity)
         raise
 
 

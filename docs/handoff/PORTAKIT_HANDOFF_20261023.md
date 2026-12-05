@@ -4,11 +4,10 @@
 
 ## Current open items (2026-12-05)
 
-**Now:** review and land PR #143 (cleanup phase 1a), then start phase 1b.
+**Now:** cleanup phase 1b (audit items 17, 18, 20, 22, 24 plus the 1a review Lows/Nits) on `refactor/single-source-1b`; cx implementing, then one independent non-cx review, CI, owner merge.
 
 - PR #141 (Aegis) merged as `c1a1d52` after two review rounds (6 findings fixed, pending-move record per user with explicit reset). Real PS2/CLR2 and real desktop moves remain `NOT_RUN`.
-- PR #142: repins the Aegis ZIP to `c1a1d52` on main (squash orphaned the old pin). CI green, awaiting owner merge.
-- PR #143 (draft, `refactor/single-source-constants`): cleanup phase 1a, audit items 15, 16, 19, 21, 23 plus the junction-above-LOCALAPPDATA fix. Local: Python 857 passed; Aegis mocks green on PS 5.1/7. Needs one independent review and CI. **Merge with a merge commit, not squash**: the catalog pins the rebuilt ZIP at `beb4109`. It conflicts with #142 on the pin line; keep #143's pin.
+- PR #143 (cleanup phase 1a, items 15, 16, 19, 21, 23 plus the junction-above-LOCALAPPDATA fix) merged with a merge commit as `964ed1d`; the catalog Aegis pin `beb4109` is on main. Independent review: 0 High; both Medium fixed in `2c41a45`; Lows L-1..L-8 and Nits carried into 1b (report outside the repo). Main CI green. PR #142 closed as superseded.
 - Cleanup plan: [CLEANUP_AUDIT_20261205.md](CLEANUP_AUDIT_20261205.md) (24 items). Order: 1a (15, 16, 19, 21, 23) → 1b (17, 18, 20, 22, 24) → 2 sources (7–14) → 3 docs (1–6, 33 → 17 top-level docs). One PR per phase; merge before the next.
 - Aegis ZIP rule: any change that rebuilds the ZIP needs a follow-up pin commit after push, and the PR must merge with a merge commit so the pinned commit stays on main.
 - Issues #25, #27, #36: final-user acceptance items (see each issue's 2026-11-01 ownership note). The checkpoint row below ("0 open") is historical.

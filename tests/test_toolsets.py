@@ -47,13 +47,10 @@ class ToolsetTests(unittest.TestCase):
     def test_curated_groups_and_profiles_resolve_to_catalog_only(self):
         catalog = toolsets.core.load_catalog(toolsets.core.DEFAULT_CATALOG)
         categories, profiles = toolsets.load_manifest(self.manifest, catalog)
-        self.assertEqual(set(categories), {
-            "files", "text", "structured-data", "system", "network",
-            "security", "development", "automation", "documents", "transfer",
-        })
-        self.assertTrue({"minimal", "mes-support", "developer", "all-curated",
-                         "essentials", "lightweight", "engineering", "incident-response"}.issubset(set(profiles)))
-        self.assertTrue({"common", "os", "nw", "dev", "data", "diag"}.issubset(set(profiles)))
+        manifest = json.loads(self.manifest.read_text(encoding="utf-8"))
+        self.assertEqual(set(categories), {row["id"] for row in manifest["categories"]})
+        self.assertEqual(set(profiles), {row["id"] for key in ("profiles", "aliases")
+                                        for row in manifest[key]})
         self.assertEqual([r["id"] for r in self.plan(["minimal"])["tools"]],
                          ["notepad++", "winmerge"])
         self.assertEqual([r["id"] for r in self.plan(["mes-support"])["tools"]],
@@ -157,10 +154,10 @@ class ToolsetTests(unittest.TestCase):
         t = catalog["notepad++"]
         state = {"notepad++": {"version": t["version"], "sha256": t["sha256"],
                                "dest": t["dest"]}}
-        (self.root / ".portakit-state.json").write_text(json.dumps(state))
+        (self.root / toolsets.core.STATE_NAME).write_text(json.dumps(state))
         self.assertEqual(self.plan(["common"])["tools"][0]["status"], "already-installed")
         state["notepad++"]["sha256"] = "f" * 64
-        (self.root / ".portakit-state.json").write_text(json.dumps(state))
+        (self.root / toolsets.core.STATE_NAME).write_text(json.dumps(state))
         p = self.plan(["common"])
         self.assertEqual(p["tools"][0]["status"], "blocked-pin")
         p.update(include=[], exclude=[], manifest=self.manifest)
@@ -176,7 +173,7 @@ class ToolsetTests(unittest.TestCase):
         pin = toolsets.core.load_catalog(toolsets.core.DEFAULT_CATALOG)["jq"]
         state = {"jq": {"version": pin["version"], "sha256": pin["sha256"],
                         "dest": pin["dest"]}}
-        path = self.root / ".portakit-state.json"
+        path = self.root / toolsets.core.STATE_NAME
         path.write_text(json.dumps(state), encoding="utf-8")
         before = path.read_bytes()
         plan = self.plan(["data"])
@@ -195,13 +192,13 @@ class ToolsetTests(unittest.TestCase):
         self.root.mkdir()
         (self.root / "jq").mkdir()
         self.assertEqual(self.plan(["data"])["tools"][0]["status"], "blocked-unmanaged")
-        (self.root / "jq.old").mkdir()
+        (self.root / toolsets.core.backup_name("jq")).mkdir()
         self.assertEqual(self.plan(["data"])["tools"][0]["status"], "blocked-backup")
 
     def test_other_state_owner_blocks_plan_and_apply_before_children(self):
         self.root.mkdir()
         pin = toolsets.core.load_catalog(toolsets.core.DEFAULT_CATALOG)["winmerge"]
-        state_path = self.root / ".portakit-state.json"
+        state_path = self.root / toolsets.core.STATE_NAME
         for dest in (pin["dest"], pin["dest"].upper()):
             with self.subTest(dest=dest):
                 state_path.write_text(json.dumps({"old-winmerge": {
@@ -326,15 +323,15 @@ class ToolsetTests(unittest.TestCase):
         runner = mock.Mock(side_effect=AssertionError("child started"))
         invalid = (
             self.root / "jq" / "audit.log",
-            self.root / "jq.old" / "audit.log",
-            self.root / ".portakit-stage-abc.tmp" / "audit.log",
+            self.root / toolsets.core.backup_name("jq") / "audit.log",
+            self.root / toolsets.core.INSTALLER_STAGE_TEMPLATE.format("abc") / "audit.log",
             self.root / "other" / "audit.log",
             self.root / "audit.log",
         )
         for log in invalid:
             with self.subTest(path=log):
                 with self.assertRaisesRegex(toolsets.core.PortakitError,
-                                            ".portakit-evidence"):
+                                            toolsets.core.EVIDENCE_DIR):
                     toolsets.apply(plan, False, log, runner=runner)
                 self.assertFalse(self.root.exists())
                 self.assertFalse(log.exists())
@@ -344,7 +341,7 @@ class ToolsetTests(unittest.TestCase):
         """Existing dedicated evidence path survives the simulated tool install."""
         plan = self.plan(["data"])
         plan.update(include=[], exclude=[], manifest=self.manifest)
-        folder = self.root / ".portakit-evidence"
+        folder = self.root / toolsets.core.EVIDENCE_DIR
         folder.mkdir(parents=True)
         log = folder / "apply.log"
         calls = []

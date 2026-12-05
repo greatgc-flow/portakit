@@ -58,8 +58,8 @@ def managed_executable(root, app, repo_dir):
     """Resolve executable ONLY from PortaKit-managed state and its current catalog."""
     root = Path(os.path.abspath(str(root)))
     check_safe_path(root)
-    catalog_path = repo_dir / "catalog.json"
-    state_path = root / ".portakit-state.json"
+    catalog_path = repo_dir / core.CATALOG_NAME
+    state_path = root / core.STATE_NAME
     for path in (catalog_path, state_path):
         check_safe_path(path)
     try:
@@ -286,12 +286,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("status", "install", "remove"))
     parser.add_argument("app", choices=("notepad++", "winmerge"))
-    parser.add_argument("--root", default="portable")
+    parser.add_argument("--root", default=core.DEFAULT_ROOT)
     parser.add_argument("--log-file",
-                        help="Evidence log path, default ROOT/.portakit-evidence/<unique>.log")
+                        help=f"Evidence log path, default ROOT/{core.EVIDENCE_DIR}/<unique>.log")
     args = parser.parse_args(argv)
     root = Path(os.path.abspath(args.root))
-    log = args.log_file or str(root / ".portakit-evidence" /
+    log = args.log_file or str(root / core.EVIDENCE_DIR /
           ("context-menu-" + datetime.now().strftime("%Y%m%d-%H%M%S")
            + "-" + uuid.uuid4().hex[:8] + ".log"))
     try:

@@ -20,11 +20,15 @@ import time
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import bounded_process as bounded  # noqa: E402
 import my_toolkit as kit  # noqa: E402
+import xan_zip_preflight as xan_source  # noqa: E402
 
 MAX_ROWS = 100000
 MAX_TIMEOUT = 120
-MAX_CAPTURE = 256 * 1024
+MAX_CAPTURE = bounded.MAX_CAPTURE
+DEFAULT_ROWS = 10000
+DEFAULT_TIMEOUT = 20
 SCHEMA_VERSION = 1
 NOTICE = ("SYNTHETIC FUNCTIONAL SMOKE ONLY; no network isolation, publisher "
           "provenance, company EULA/EDR/transfer approval or performance ranking.")
@@ -55,9 +59,10 @@ def build_cases(miller_exe, xan_exe, folder):
 
 def sample_lines(rows):
     """Show a short, copyable plan without resolving vendor paths or writing."""
+    release = xan_source.official_record()["version"]
     return [
         "PORTAKIT CSV COMPARISON / PLAN ONLY",
-        "TOOLS: existing SHA-pinned Miller; unapproved research-only xan 0.61.0",
+        f"TOOLS: existing SHA-pinned Miller; unapproved research-only xan {release}",
         "FIXTURES: deterministic synthetic CSV only; edge quoting/Unicode/CRLF",
         "OPERATIONS: count on " + str(rows) +
         " generated records; select id,name on 5 edge records",
@@ -166,12 +171,12 @@ def call_vendor(argv, folder, timeout):
         # Failing to start a reader must not orphan a just-launched vendor.
         try:
             process.kill()
-            process.wait(timeout=2)
+            process.wait(timeout=bounded.CLEANUP_TIMEOUT_SECONDS)
         except (OSError, subprocess.TimeoutExpired):
             pass
         for thread in readers:
             if thread.ident is not None:
-                thread.join(timeout=2)
+                thread.join(timeout=bounded.CLEANUP_TIMEOUT_SECONDS)
         for pipe in (process.stdout, process.stderr):
             try:
                 pipe.close()
@@ -191,18 +196,18 @@ def call_vendor(argv, folder, timeout):
         except OSError:
             pass
         try:
-            process.wait(timeout=2)
+            process.wait(timeout=bounded.CLEANUP_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
             error = "RUNTIME_ERROR"
     except OSError:
         error = "RUNTIME_ERROR"
         try:
             process.kill()
-            process.wait(timeout=2)
+            process.wait(timeout=bounded.CLEANUP_TIMEOUT_SECONDS)
         except (OSError, subprocess.TimeoutExpired):
             pass
     for thread in readers:
-        thread.join(timeout=2)
+        thread.join(timeout=bounded.CLEANUP_TIMEOUT_SECONDS)
     if any(thread.is_alive() for thread in readers):
         # E.g. an untrusted child process inherited a pipe. Do not call PASS.
         read_failure.set()
@@ -285,9 +290,9 @@ def execute(miller_path, xan_path, evidence_dir, rows, timeout,
     if windows is not True:
         raise SmokeError("Real vendor execution requires an approved Windows host")
     if type(rows) is not int or not 1 <= rows <= MAX_ROWS:
-        raise SmokeError("rows outside allowed 1..100000")
+        raise SmokeError(f"rows outside allowed 1..{MAX_ROWS}")
     if type(timeout) is not int or not 1 <= timeout <= MAX_TIMEOUT:
-        raise SmokeError("timeout outside allowed 1..120 seconds")
+        raise SmokeError(f"timeout outside allowed 1..{MAX_TIMEOUT} seconds")
     miller = validate_executable(miller_path, "mlr.exe")
     xan = validate_executable(xan_path, "xan.exe")
     if evidence_dir is None or not str(evidence_dir).strip():
@@ -413,9 +418,9 @@ def emit(folder, result):
         raise
 
 
-def plan(rows=10000):
+def plan(rows=DEFAULT_ROWS):
     if type(rows) is not int or not 1 <= rows <= MAX_ROWS:
-        raise SmokeError("rows outside allowed 1..100000")
+        raise SmokeError(f"rows outside allowed 1..{MAX_ROWS}")
     for line in sample_lines(rows):
         print(line)
     return 2  # Not yet executed; never imply successful live validation.
@@ -425,25 +430,25 @@ def run(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="command")
     inspect = commands.add_parser("plan", help="read-only plan (default)")
-    inspect.add_argument("--rows", type=int, default=10000)
+    inspect.add_argument("--rows", type=int, default=DEFAULT_ROWS)
     command = commands.add_parser("run", help="explicit real vendor executable smoke")
     command.add_argument("--miller-exe", required=True)
     command.add_argument("--xan-exe", required=True)
     command.add_argument("--evidence-dir", required=True)
-    command.add_argument("--rows", type=int, default=10000)
-    command.add_argument("--timeout-sec", type=int, default=20)
+    command.add_argument("--rows", type=int, default=DEFAULT_ROWS)
+    command.add_argument("--timeout-sec", type=int, default=DEFAULT_TIMEOUT)
     command.add_argument("--yes", action="store_true")
     command.add_argument("--approved-offline", action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.command in (None, "plan"):
-            return plan(getattr(args, "rows", 10000))
+            return plan(getattr(args, "rows", DEFAULT_ROWS))
         folder, result = execute(
             args.miller_exe, args.xan_exe, args.evidence_dir,
             args.rows, args.timeout_sec, args.approved_offline, args.yes)
         emit(folder, result)
         return 0 if result["outcome"] == "FUNCTIONAL_PASS_ONLY" else 2
-    except (SmokeError, kit.KitError, kit.core.PortakitError,
+    except (SmokeError, xan_source.XanPreflightError, kit.KitError, kit.core.PortakitError,
             kit.sets.ToolsetError, OSError, ValueError) as exc:
         print("ERROR: " + str(exc), file=sys.stderr)
         return 1

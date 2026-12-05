@@ -52,8 +52,8 @@ class DownloadTests(fixtures.Workspace):
             names.append(Path(dest).name)
             Path(dest).write_bytes(payload)
         pk.install(self.payload_tool(payload), self.root, downloader)
-        self.assertEqual(names, [".portakit-dl-demo.tmp"])
-        self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+        self.assertEqual(names, [pk.download_name("demo")])
+        self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
 
     def test_no_download_cache_every_install_downloads(self):
         payload = zip_bytes([("demo.exe", b"1")])
@@ -172,7 +172,7 @@ class FilesystemEdges(fixtures.FilesystemWorkspace):
             with self.assertRaises(pk.PortakitError) as caught:
                 pk.install(tool, self.root, download)
         self.assertEqual(caught.exception.code, "archive")
-        self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+        self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
 
 
 class LocalFilesystemClassificationTests(fixtures.InstallWorkspace):
@@ -186,7 +186,7 @@ class LocalFilesystemClassificationTests(fixtures.InstallWorkspace):
                 self.write_catalog([tool])
                 pk.write_state(self.root, {})
                 previous = self.state_bytes()
-                target = self.root / ".portakit-dl-demo.tmp"
+                target = self.root / pk.download_name("demo")
                 failure = PermissionError("local disk failure")
                 writer = mock.mock_open()
                 writer.return_value.write.side_effect = failure
@@ -218,7 +218,7 @@ class LocalFilesystemClassificationTests(fixtures.InstallWorkspace):
                 self.assertIn(str(failure), result["error"]["message"])
                 self.assertEqual(self.state_bytes(), previous)
                 self.assertFalse((self.root / "demo").exists())
-                self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+                self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
 
     def test_network_oserrors_remain_fetch_3(self):
         self.write_catalog([fixtures.entry()])
@@ -233,7 +233,7 @@ class LocalFilesystemClassificationTests(fixtures.InstallWorkspace):
                     side_effect=ConnectionResetError("network disconnected") if phase == "connect" else None))
                 code, result = self.call("install", "demo")
                 self.assertEqual((code, result["error"]["code"]), (3, "fetch"))
-                self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+                self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
 
 
 class DownloadEdges(fixtures.InstallWorkspace):

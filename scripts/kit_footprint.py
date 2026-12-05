@@ -193,7 +193,7 @@ def create_report(data, outfile):
 def run(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--kit", required=True, help="validated personal kit JSON")
-    parser.add_argument("--root", default="portable", help="existing managed install root")
+    parser.add_argument("--root", default=kit.core.DEFAULT_ROOT, help="existing managed install root")
     parser.add_argument("--max-mib", type=int,
                         help="optional logical-byte threshold; unknown tools never PASS")
     parser.add_argument("--out", help="optional new report JSON + console-matched log")

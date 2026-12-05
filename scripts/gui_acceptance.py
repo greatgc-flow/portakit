@@ -285,7 +285,7 @@ def run(args, *, read_input=input, launcher=subprocess.Popen):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    ap.add_argument("--root", default=str(REPO / "portable"))
+    ap.add_argument("--root", default=str(REPO / core.DEFAULT_ROOT))
     ap.add_argument("--evidence", default=str(REPO.parent / (
         "portakit-gui-" + datetime.now().strftime("%Y%m%d-%H%M%S") +
         "-" + uuid.uuid4().hex[:8])))

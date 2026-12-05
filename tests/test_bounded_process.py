@@ -64,12 +64,12 @@ class BoundedProcessTests(unittest.TestCase):
     def test_invalid_limits_rejected_before_process_creation(self):
         with mock.patch.object(subprocess, "Popen",
                                side_effect=AssertionError("unexpected launch")):
-            for timeout in (None, 0, 3601, -1, 1.0, True, "10"):
+            for timeout in (None, 0, bounded.MAX_TIMEOUT + 1, -1, 1.0, True, "10"):
                 with self.subTest(timeout=timeout):
                     with self.assertRaisesRegex(ValueError, "Child timeout"):
                         bounded.run_bounded(python_child("pass"),
                                             timeout_seconds=timeout)
-            for cap in (None, 0, -1, True, 1.0, 1024*1024+1):
+            for cap in (None, 0, -1, True, 1.0, bounded.MAX_CAPTURE_OVERRIDE + 1):
                 with self.subTest(cap=cap):
                     with self.assertRaisesRegex(ValueError, "Child output cap"):
                         bounded.run_bounded(python_child("pass"),
@@ -102,10 +102,16 @@ class BoundedProcessTests(unittest.TestCase):
                                     timeout_seconds=5)
 
     def test_exact_output_cap_is_allowed_not_overflow(self):
-        result = bounded.run_bounded(python_child(
-            "import sys; sys.stdout.buffer.write(b'K'*4096); sys.stdout.flush()"),
-            timeout_seconds=5, max_capture_bytes=4096)
-        self.assertEqual(result.stdout, "K" * 4096)
+        cap = 32
+        for size in (cap - 1, cap, cap + 1):
+            child = python_child(f"import sys; sys.stdout.buffer.write(b'K'*{size})")
+            with self.subTest(size=size):
+                if size > cap:
+                    with self.assertRaisesRegex(bounded.BoundedProcessError, "OUTPUT_LIMIT"):
+                        bounded.run_bounded(child, timeout_seconds=5, max_capture_bytes=cap)
+                else:
+                    result = bounded.run_bounded(child, timeout_seconds=5, max_capture_bytes=cap)
+                    self.assertEqual(result.stdout, "K" * size)
         self.assertEqual(result.returncode, 0)
 
     def test_launch_error_propagates_without_claiming_complete(self):

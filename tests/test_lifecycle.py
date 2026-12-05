@@ -36,7 +36,7 @@ class InstallTests(fixtures.InstallWorkspace):
         tool, download = self.package("2")
         real = pk.remove_tree
         def locked_old(path, *args, **kwargs):
-            if Path(path).name == "demo.old":
+            if Path(path).name == pk.backup_name("demo"):
                 raise PermissionError("locked backup")
             return real(path, *args, **kwargs)
         err = io.StringIO()
@@ -47,7 +47,7 @@ class InstallTests(fixtures.InstallWorkspace):
         warnings = [line for line in err.getvalue().splitlines() if line.startswith("warning:")]
         self.assertEqual(len(warnings), 1)
         self.assertIn("could not delete", warnings[0])
-        self.assertIn("demo.old", warnings[0])
+        self.assertIn(pk.backup_name("demo"), warnings[0])
         self.assertEqual(pk.read_state(self.root)["demo"]["version"], "2")
         self.assertEqual((self.root / "demo/demo.exe").read_bytes(), b"2")
 
@@ -60,28 +60,28 @@ class InstallTests(fixtures.InstallWorkspace):
         self.assertEqual(set(result), {"id", "version", "dest", "changed"})
         self.assertEqual((result["id"], result["version"], result["changed"]), ("demo", "1", True))
         self.assertTrue(Path(result["dest"]).is_absolute())
-        self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+        self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
 
     def test_update_swaps_then_deletes_old(self):
         self.installed()
         tool, download = self.package("2")
         pk.update(tool, self.root, download)
         self.assertEqual((self.root / "demo/demo.exe").read_bytes(), b"2")
-        self.assertFalse((self.root / "demo.old").exists())
+        self.assertFalse((self.root / pk.backup_name("demo")).exists())
 
     def test_permission_error_on_stage_rename_is_busy_and_restores(self):
         previous = self.installed()
         tool, download = self.package("2")
         def locked(src, dst):
-            if src.name.startswith(".portakit-stage-"):
+            if src.name.startswith(pk.INSTALLER_STAGE_PREFIX):
                 raise PermissionError("locked")
         with self.patch_rename(locked), self.assertRaises(pk.PortakitError) as caught:
             pk.update(tool, self.root, download)
         self.assertEqual(caught.exception.code, "busy")
         self.assertEqual((self.root / "demo/demo.exe").read_bytes(), b"1")
         self.assertEqual(self.state_bytes(), previous)
-        self.assertFalse((self.root / "demo.old").exists())
-        self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+        self.assertFalse((self.root / pk.backup_name("demo")).exists())
+        self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
 
     def test_state_write_failure_restores_previous_install(self):
         previous = self.installed()
@@ -91,7 +91,7 @@ class InstallTests(fixtures.InstallWorkspace):
                 pk.update(tool, self.root, download)
         self.assertEqual((self.root / "demo/demo.exe").read_bytes(), b"1")
         self.assertEqual(self.state_bytes(), previous)
-        self.assertFalse((self.root / "demo.old").exists())
+        self.assertFalse((self.root / pk.backup_name("demo")).exists())
 
     def test_initial_install_state_failure_leaves_nothing_installed(self):
         tool, download = self.package()
@@ -99,8 +99,8 @@ class InstallTests(fixtures.InstallWorkspace):
             with self.assertRaises(pk.PortakitError):
                 pk.install(tool, self.root, download)
         self.assertFalse((self.root / "demo").exists())
-        self.assertFalse((self.root / ".portakit-state.json").exists())
-        self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+        self.assertFalse((self.root / pk.STATE_NAME).exists())
+        self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
 
     def test_unmanaged_directory_is_not_overwritten(self):
         (self.root / "demo").mkdir()
@@ -117,14 +117,14 @@ class UpdateTests(fixtures.InstallWorkspace):
         previous = self.installed()
         tool, download = self.package("2")
         def locked_restore(src, dst):
-            if src == self.root / "demo.old":
+            if src == self.root / pk.backup_name("demo"):
                 raise PermissionError("backup locked")
         with self.patch_rename(locked_restore), mock.patch.object(
                 pk, "write_state", side_effect=OSError("state failed")):
-            with self.assertRaisesRegex(pk.PortakitError, "demo.old") as caught:
+            with self.assertRaisesRegex(pk.PortakitError, pk.backup_name("demo")) as caught:
                 pk.update(tool, self.root, download)
         self.assertEqual(caught.exception.code, "state")
-        self.assertTrue((self.root / "demo.old/demo.exe").exists())
+        self.assertTrue((self.root / (pk.backup_name("demo") + "/demo.exe")).exists())
         self.assertFalse((self.root / "demo").exists())
         # Recovery renames demo.old back before anything else; fail afterwards.
         with mock.patch.object(pk, "extract", side_effect=OSError("extract failed")):
@@ -143,11 +143,11 @@ class UpdateTests(fixtures.InstallWorkspace):
             return real(path, *args, **kwargs)
         with mock.patch.object(pk, "remove_tree", locked_new), mock.patch.object(
                 pk, "write_state", side_effect=OSError("state failed")):
-            with self.assertRaisesRegex(pk.PortakitError, "demo.old") as caught:
+            with self.assertRaisesRegex(pk.PortakitError, pk.backup_name("demo")) as caught:
                 pk.update(tool, self.root, download)
         self.assertEqual(caught.exception.code, "state")
         self.assertTrue((self.root / "demo").exists())
-        self.assertTrue((self.root / "demo.old").exists())
+        self.assertTrue((self.root / pk.backup_name("demo")).exists())
         self.assertEqual(self.state_bytes(), previous)
         with self.assertRaisesRegex(pk.PortakitError, "both exist"):
             pk.update(tool, self.root, download)
@@ -160,59 +160,59 @@ class UpdateTests(fixtures.InstallWorkspace):
                 pk.update(tool, self.root, download)
         self.assertEqual((self.root / "demo/demo.exe").read_bytes(), b"1")
         self.assertEqual(self.state_bytes(), previous)
-        self.assertFalse((self.root / "demo.old").exists())
-        self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+        self.assertFalse((self.root / pk.backup_name("demo")).exists())
+        self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
 
     def test_install_never_recovers_a_stray_old(self):
         previous = self.installed()
-        (self.root / "demo").rename(self.root / "demo.old")
+        (self.root / "demo").rename(self.root / pk.backup_name("demo"))
         tool, _ = self.package("2")
         download = mock.Mock(side_effect=AssertionError("download"))
         with self.assertRaisesRegex(pk.PortakitError, "update"):
             pk.install(tool, self.root, download)
         self.assertFalse((self.root / "demo").exists())
-        self.assertTrue((self.root / "demo.old/demo.exe").exists())
+        self.assertTrue((self.root / (pk.backup_name("demo") + "/demo.exe")).exists())
         self.assertEqual(self.state_bytes(), previous)
         download.assert_not_called()
 
     def test_install_refuses_stray_old_as_unmanaged(self):
-        (self.root / "demo.old").mkdir()
-        (self.root / "demo.old/keep").write_text("mine")
+        (self.root / pk.backup_name("demo")).mkdir()
+        (self.root / (pk.backup_name("demo") + "/keep")).write_text("mine")
         tool, _ = self.package()
         download = mock.Mock(side_effect=AssertionError("download"))
         with self.assertRaisesRegex(pk.PortakitError, "delete or rename") as caught:
             pk.install(tool, self.root, download)
         self.assertEqual(caught.exception.code, "state")
-        self.assertEqual((self.root / "demo.old/keep").read_text(), "mine")
+        self.assertEqual((self.root / (pk.backup_name("demo") + "/keep")).read_text(), "mine")
         self.assertFalse((self.root / "demo").exists())
 
     def test_stale_old_is_recovered_before_update_download_failure(self):
         previous = self.installed()
-        (self.root / "demo").rename(self.root / "demo.old")
+        (self.root / "demo").rename(self.root / pk.backup_name("demo"))
         tool, _ = self.package("2")
         with self.assertRaisesRegex(pk.PortakitError, "offline") as caught:
             pk.update(tool, self.root, mock.Mock(side_effect=urllib.error.URLError("offline")))
         self.assertEqual(caught.exception.code, "fetch")
         self.assertEqual((self.root / "demo/demo.exe").read_bytes(), b"1")
         self.assertEqual(self.state_bytes(), previous)
-        self.assertFalse((self.root / "demo.old").exists())
+        self.assertFalse((self.root / pk.backup_name("demo")).exists())
 
     def test_both_present_aborts_with_manual_fix_message(self):
         previous = self.installed()
-        (self.root / "demo.old").mkdir()
-        (self.root / "demo.old/marker").write_text("old")
+        (self.root / pk.backup_name("demo")).mkdir()
+        (self.root / (pk.backup_name("demo") + "/marker")).write_text("old")
         tool, _ = self.package("2")
         download = mock.Mock(side_effect=AssertionError("download"))
         with self.assertRaisesRegex(pk.PortakitError, "both exist") as caught:
             pk.update(tool, self.root, download)
         message = str(caught.exception)
         self.assertEqual(caught.exception.code, "state")
-        self.assertIn("demo.old", message)
+        self.assertIn(pk.backup_name("demo"), message)
         self.assertIn("delete", message)
         self.assertIn("rename", message)
         download.assert_not_called()
         self.assertEqual(self.state_bytes(), previous)
-        self.assertEqual((self.root / "demo.old/marker").read_text(), "old")
+        self.assertEqual((self.root / (pk.backup_name("demo") + "/marker")).read_text(), "old")
         self.assertEqual((self.root / "demo/demo.exe").read_bytes(), b"1")
 
     def test_update_preserves_files_and_directories(self):
@@ -299,13 +299,13 @@ class UpdateTests(fixtures.InstallWorkspace):
         self.assertEqual(self.state_bytes(), previous)
 
     def test_update_requires_installed_tool_and_changes_nothing(self):
-        (self.root / "demo.old").mkdir()
+        (self.root / pk.backup_name("demo")).mkdir()
         tool, _ = self.package()
         download = mock.Mock(side_effect=AssertionError("download"))
         with self.assertRaisesRegex(pk.PortakitError, "not installed") as caught:
             pk.update(tool, self.root, download)
         self.assertEqual(caught.exception.code, "state")
-        self.assertTrue((self.root / "demo.old").exists())
+        self.assertTrue((self.root / pk.backup_name("demo")).exists())
         self.assertFalse((self.root / "demo").exists())
         download.assert_not_called()
 
@@ -322,8 +322,8 @@ class UpdateTests(fixtures.InstallWorkspace):
 class RemoveTests(fixtures.InstallWorkspace):
     def test_delete_order_is_dest_then_old_then_state_last(self):
         self.installed()
-        (self.root / "demo.old").mkdir()
-        (self.root / "demo.old/f").write_text("x")
+        (self.root / pk.backup_name("demo")).mkdir()
+        (self.root / (pk.backup_name("demo") + "/f")).write_text("x")
         events = []
         real_remove, real_write = pk.remove_tree, pk.write_state
         def spy_remove(path, *args, **kwargs):
@@ -334,7 +334,7 @@ class RemoveTests(fixtures.InstallWorkspace):
             return real_write(root, state)
         with mock.patch.object(pk, "remove_tree", spy_remove), mock.patch.object(pk, "write_state", spy_write):
             result = pk.remove("demo", self.root)
-        self.assertEqual(events, [("delete", "demo", True), ("delete", "demo.old", True), ("state", [])])
+        self.assertEqual(events, [("delete", "demo", True), ("delete", pk.backup_name("demo"), True), ("state", [])])
         self.assertEqual(result, {"id": "demo"})
         self.assertEqual(pk.read_state(self.root), {})
 
@@ -422,18 +422,18 @@ class RemoveTests(fixtures.InstallWorkspace):
 
     def test_remove_with_only_old_deletes_it_without_recovery(self):
         self.installed()
-        (self.root / "demo").rename(self.root / "demo.old")
+        (self.root / "demo").rename(self.root / pk.backup_name("demo"))
         pk.remove("demo", self.root)
         self.assertFalse((self.root / "demo").exists())
-        self.assertFalse((self.root / "demo.old").exists())
+        self.assertFalse((self.root / pk.backup_name("demo")).exists())
         self.assertEqual(pk.read_state(self.root), {})
 
     def test_remove_with_both_present_deletes_both(self):
         self.installed()
-        (self.root / "demo.old").mkdir()
+        (self.root / pk.backup_name("demo")).mkdir()
         pk.remove("demo", self.root)
         self.assertFalse((self.root / "demo").exists())
-        self.assertFalse((self.root / "demo.old").exists())
+        self.assertFalse((self.root / pk.backup_name("demo")).exists())
         self.assertEqual(pk.read_state(self.root), {})
 
     def test_remove_regular_file_dest_is_state_error_and_keeps_entry(self):
@@ -447,9 +447,9 @@ class RemoveTests(fixtures.InstallWorkspace):
         self.assertEqual(self.state_bytes(), previous)
 
     def test_corrupt_state_cannot_target_outside_or_internal_paths(self):
-        for dest in ["../outside", ".portakit-cache", ".portakit-state.json", ".", "a/b"]:
+        for dest in ["../outside", ".portakit-cache", pk.STATE_NAME, ".", "a/b"]:
             state = {"demo": dict(version="1", dest=dest)}
-            path = self.root / ".portakit-state.json"
+            path = self.root / pk.STATE_NAME
             content = json.dumps(state)
             path.write_text(content)
             with self.subTest(dest=dest), self.assertRaises(pk.PortakitError) as caught:
@@ -460,7 +460,7 @@ class RemoveTests(fixtures.InstallWorkspace):
     def test_state_destinations_cannot_collide_case_insensitively(self):
         state = {"demo": dict(version="1", dest="demo"),
                  "other": dict(version="1", dest="DEMO")}
-        (self.root / ".portakit-state.json").write_text(json.dumps(state))
+        (self.root / pk.STATE_NAME).write_text(json.dumps(state))
         with self.assertRaisesRegex(pk.PortakitError, "dest") as caught:
             pk.remove("demo", self.root)
         self.assertEqual(caught.exception.code, "state")
@@ -478,18 +478,18 @@ class LockAndRootTests(fixtures.Workspace, fixtures.LockMixin):
         self.assertEqual(code, 6)
         self.assertEqual(result["error"]["code"], "busy")
         download.assert_not_called()
-        self.assertEqual(sorted(p.name for p in self.root.iterdir()), [".portakit-lock"])
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), [pk.ROOT_LOCK_NAME])
 
     def test_remove_with_lock_held_elsewhere_is_busy(self):
         self.root.mkdir()
         payload = zip_bytes([("demo.exe", b"1")])
         pk.install(entry(sha256=hashlib.sha256(payload).hexdigest()), self.root,
                    lambda url, dest: dest.write_bytes(payload))
-        before = (self.root / ".portakit-state.json").read_bytes()
+        before = (self.root / pk.STATE_NAME).read_bytes()
         with self.held_lock():
             code, result = self.call("remove", "demo")
         self.assertEqual((code, result["error"]["code"]), (6, "busy"))
-        self.assertEqual((self.root / ".portakit-state.json").read_bytes(), before)
+        self.assertEqual((self.root / pk.STATE_NAME).read_bytes(), before)
         self.assertTrue((self.root / "demo/demo.exe").exists())
 
     def test_list_takes_no_lock_and_never_creates_root(self):
@@ -518,7 +518,7 @@ class LockAndRootTests(fixtures.Workspace, fixtures.LockMixin):
         self.write_catalog([entry(sha256=hashlib.sha256(payload).hexdigest())])
         seen = []
         def downloader(url, dest):
-            fd = os.open(self.root / ".portakit-lock", os.O_RDWR | os.O_BINARY)
+            fd = os.open(self.root / pk.ROOT_LOCK_NAME, os.O_RDWR | os.O_BINARY)
             try:
                 try:
                     msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
@@ -531,7 +531,7 @@ class LockAndRootTests(fixtures.Workspace, fixtures.LockMixin):
             Path(dest).write_bytes(payload)
         code, _ = self.call("install", "demo", downloader=downloader)
         self.assertEqual((code, seen), (0, ["held"]))
-        self.assertEqual((self.root / ".portakit-lock").stat().st_size, 0)
+        self.assertEqual((self.root / pk.ROOT_LOCK_NAME).stat().st_size, 0)
         with self.held_lock():
             pass  # lock was released by the finished command
 
@@ -542,7 +542,7 @@ class LockAndRootTests(fixtures.Workspace, fixtures.LockMixin):
         code, _ = self.call("install", "demo", downloader=lambda url, dest: dest.write_bytes(payload))
         self.assertEqual(code, 0)
         self.assertTrue((self.root / "demo/demo.exe").exists())
-        self.assertEqual((self.root / ".portakit-lock").stat().st_size, 0)
+        self.assertEqual((self.root / pk.ROOT_LOCK_NAME).stat().st_size, 0)
 
 
 class TempFileTests(fixtures.InstallWorkspace):
@@ -558,10 +558,10 @@ class TempFileTests(fixtures.InstallWorkspace):
         tool, download = self.package()
         with mock.patch.object(pk, "extract", spy_extract), mock.patch.object(os, "replace", spy_replace):
             pk.install(tool, self.root, download)
-        self.assertEqual(stages, [".portakit-stage-demo.tmp"])
+        self.assertEqual(stages, [pk.INSTALLER_STAGE_TEMPLATE.format("demo")])
         self.assertEqual(len(replaced), 1)
         self.assertRegex(replaced[0][0], r"\A\.portakit-state\.[0-9a-f]+\.tmp\Z")
-        self.assertEqual(replaced[0][1], ".portakit-state.json")
+        self.assertEqual(replaced[0][1], pk.STATE_NAME)
 
     def test_state_and_lock_files_survive_temp_cleanup(self):
         previous = self.installed()
@@ -569,7 +569,7 @@ class TempFileTests(fixtures.InstallWorkspace):
         self.write_catalog([tool])
         code, _ = self.call("update", "demo", downloader=download)
         self.assertEqual(code, 0)
-        self.assertTrue((self.root / ".portakit-lock").exists())
+        self.assertTrue((self.root / pk.ROOT_LOCK_NAME).exists())
         self.assertNotEqual(self.state_bytes(), previous)
 
 
@@ -587,7 +587,7 @@ class UpdateByPinTests(fixtures.InstallWorkspace):
         self.assertFalse(result["changed"])
         download.assert_not_called()
         self.assertEqual(self.state_bytes(), previous)
-        self.assertFalse((self.root / "demo.old").exists())
+        self.assertFalse((self.root / pk.backup_name("demo")).exists())
 
     def test_version_downgrade_also_updates(self):
         tool, download = self.package("2")
@@ -608,7 +608,7 @@ class UpdateByPinTests(fixtures.InstallWorkspace):
 
     def test_state_entry_without_sha256_counts_as_changed(self):
         self.installed()
-        path = self.root / ".portakit-state.json"
+        path = self.root / pk.STATE_NAME
         path.write_text(json.dumps({"demo": {"version": "1", "dest": "demo"}}))
         self.assertEqual(pk.read_state(self.root), {"demo": {"version": "1", "dest": "demo"}})
         tool, download = self.package()
@@ -642,7 +642,7 @@ class StateFileTests(fixtures.InstallWorkspace):
                       {"demo": dict(good, sha256="zz")}, {"demo": dict(good, sha256=5)},
                       {"demo": dict(good, dest="../x")}, {"demo": dict(good, dest="a/b")},
                       {"demo": good, "other": dict(good, dest="DEMO")}]:
-            (self.root / ".portakit-state.json").write_text(json.dumps(state))
+            (self.root / pk.STATE_NAME).write_text(json.dumps(state))
             with self.subTest(state=state), self.assertRaises(pk.PortakitError) as caught:
                 pk.read_state(self.root)
             self.assertEqual(caught.exception.code, "state")
@@ -651,7 +651,7 @@ class StateFileTests(fixtures.InstallWorkspace):
         state = {"demo": dict(version="1", dest="demo", sha256="a" * 64)}
         pk.write_state(self.root, state)
         self.assertEqual(pk.read_state(self.root), state)
-        self.assertEqual([p.name for p in self.root.iterdir()], [".portakit-state.json"])
+        self.assertEqual([p.name for p in self.root.iterdir()], [pk.STATE_NAME])
 
 
 class SwapTests(fixtures.InstallWorkspace):
@@ -661,26 +661,26 @@ class SwapTests(fixtures.InstallWorkspace):
         renames = []
         real_replace = os.replace
         def guarded_replace(src, dst, *args, **kwargs):
-            self.assertEqual(Path(dst).name, ".portakit-state.json")
+            self.assertEqual(Path(dst).name, pk.STATE_NAME)
             return real_replace(src, dst, *args, **kwargs)
         with self.patch_rename(lambda s, d: renames.append((s.name, d.name))), \
                 mock.patch.object(os, "replace", guarded_replace), \
                 mock.patch.object(shutil, "move", side_effect=AssertionError("shutil.move")):
             pk.update(tool, self.root, download)
-        self.assertEqual(renames, [("demo", "demo.old"), (".portakit-stage-demo.tmp", "demo")])
+        self.assertEqual(renames, [("demo", pk.backup_name("demo")), (pk.INSTALLER_STAGE_TEMPLATE.format("demo"), "demo")])
 
     def test_install_swap_is_one_os_rename(self):
         tool, download = self.package()
         renames = []
         with self.patch_rename(lambda s, d: renames.append((s.name, d.name))):
             pk.install(tool, self.root, download)
-        self.assertEqual(renames, [(".portakit-stage-demo.tmp", "demo")])
+        self.assertEqual(renames, [(pk.INSTALLER_STAGE_TEMPLATE.format("demo"), "demo")])
 
     def test_swap_never_overwrites_an_existing_target(self):
         previous = self.installed()
         tool, download = self.package("2")
         def intruder(src, dst):
-            if src.name == ".portakit-stage-demo.tmp":
+            if src.name == pk.INSTALLER_STAGE_TEMPLATE.format("demo"):
                 (self.root / "demo").mkdir()
                 (self.root / "demo/intruder").write_text("mine")
         with self.patch_rename(intruder), self.assertRaises(pk.PortakitError) as caught:
@@ -688,7 +688,7 @@ class SwapTests(fixtures.InstallWorkspace):
         self.assertIn(caught.exception.code, ("state", "busy"))
         self.assertEqual((self.root / "demo/intruder").read_text(), "mine")
         self.assertFalse((self.root / "demo/demo.exe").exists())
-        self.assertEqual((self.root / "demo.old/demo.exe").read_bytes(), b"1")
+        self.assertEqual((self.root / (pk.backup_name("demo") + "/demo.exe")).read_bytes(), b"1")
         self.assertEqual(self.state_bytes(), previous)
 
     def test_locked_dest_rename_via_cli_is_exit_6_with_state_unchanged(self):
@@ -710,7 +710,7 @@ class SwapTests(fixtures.InstallWorkspace):
         self.write_catalog([tool])
         real = pk.remove_tree
         def locked_old(path, *args, **kwargs):
-            if Path(path).name == "demo.old":
+            if Path(path).name == pk.backup_name("demo"):
                 raise PermissionError("locked")
             return real(path, *args, **kwargs)
         for json_mode in (True, False):
@@ -724,7 +724,7 @@ class SwapTests(fixtures.InstallWorkspace):
                     self.assertNotIn("warnings", result)
                     self.assertNotIn("cleanupPending", result["data"])
                 # reset: next sub-iteration starts from v1 again
-                shutil.rmtree(self.root / "demo.old", ignore_errors=True)
+                shutil.rmtree(self.root / pk.backup_name("demo"), ignore_errors=True)
                 pk.remove("demo", self.root)
                 v1, v1_download = self.package("1")
                 pk.install(v1, self.root, v1_download)
@@ -735,7 +735,7 @@ class SwapTests(fixtures.InstallWorkspace):
         self.write_catalog([tool])
         real = pk.remove_tree
         def locked_old(path, *args, **kwargs):
-            if Path(path).name == "demo.old":
+            if Path(path).name == pk.backup_name("demo"):
                 raise PermissionError("locked")
             return real(path, *args, **kwargs)
         with mock.patch.object(pk, "remove_tree", locked_old):
@@ -750,7 +750,7 @@ class SwapTests(fixtures.InstallWorkspace):
 class CrashRecoveryTests(fixtures.CrashWorkspace):
     def prepare_remove_crash(self):
         previous = self.installed()
-        shutil.copytree(self.root / "demo", self.root / "demo.old")
+        shutil.copytree(self.root / "demo", self.root / pk.backup_name("demo"))
         (self.root / "demo/user.ini").write_text("custom")
         (self.root / "unmanaged").mkdir()
         (self.root / "unmanaged/keep").write_bytes(b"precious")
@@ -761,15 +761,15 @@ class CrashRecoveryTests(fixtures.CrashWorkspace):
         self.assertEqual((code, result["data"]), (0, {"id": "demo"}))
         self.assertEqual(pk.read_state(self.root), {})
         self.assertFalse((self.root / "demo").exists())
-        self.assertFalse((self.root / "demo.old").exists())
+        self.assertFalse((self.root / pk.backup_name("demo")).exists())
         self.assertEqual((self.root / "unmanaged/keep").read_bytes(), b"precious")
-        self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+        self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
 
     def test_kill_after_remove_dest_keeps_entry_and_backup_for_retry(self):
         previous = self.prepare_remove_crash()
         self.kill_at("remove", "remove_dest")
         self.assertFalse((self.root / "demo").exists())
-        self.assertEqual((self.root / "demo.old/demo.exe").read_bytes(), b"1")
+        self.assertEqual((self.root / (pk.backup_name("demo") + "/demo.exe")).read_bytes(), b"1")
         self.assertEqual(self.state_bytes(), previous)
         self.assert_remove_retry_finishes()
 
@@ -777,7 +777,7 @@ class CrashRecoveryTests(fixtures.CrashWorkspace):
         previous = self.prepare_remove_crash()
         self.kill_at("remove", "remove_old")
         self.assertFalse((self.root / "demo").exists())
-        self.assertFalse((self.root / "demo.old").exists())
+        self.assertFalse((self.root / pk.backup_name("demo")).exists())
         self.assertEqual(self.state_bytes(), previous)
         self.assert_remove_retry_finishes()
 
@@ -785,10 +785,10 @@ class CrashRecoveryTests(fixtures.CrashWorkspace):
         self.prepare_remove_crash()
         self.kill_at("remove", "state")
         self.assertFalse((self.root / "demo").exists())
-        self.assertFalse((self.root / "demo.old").exists())
+        self.assertFalse((self.root / pk.backup_name("demo")).exists())
         self.assertEqual(pk.read_state(self.root), {})
         self.assertEqual((self.root / "unmanaged/keep").read_bytes(), b"precious")
-        self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+        self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
         code, result = self.call("remove", "demo")
         self.assertEqual((code, result["error"]["code"]), (5, "state"))
         self.assertIn("not installed", result["error"]["message"])
@@ -797,7 +797,7 @@ class CrashRecoveryTests(fixtures.CrashWorkspace):
         previous = self.installed()
         self.kill_at("update", "rename1")
         self.assertFalse((self.root / "demo").exists())
-        self.assertEqual((self.root / "demo.old/demo.exe").read_bytes(), b"1")
+        self.assertEqual((self.root / (pk.backup_name("demo") + "/demo.exe")).read_bytes(), b"1")
         self.assertEqual(self.state_bytes(), previous)
         code, result = self.call("list")  # list works mid-swap and touches nothing
         self.assertEqual(code, 0)
@@ -806,30 +806,30 @@ class CrashRecoveryTests(fixtures.CrashWorkspace):
         self.assertEqual(code, 0, result)
         self.assertTrue(result["data"]["changed"])
         self.assertEqual((self.root / "demo/demo.exe").read_bytes(), b"2")
-        self.assertFalse((self.root / "demo.old").exists())
+        self.assertFalse((self.root / pk.backup_name("demo")).exists())
         self.assertEqual(pk.read_state(self.root)["demo"]["version"], "2")
 
     def test_kill_after_second_rename_update_aborts_both_present(self):
         previous = self.installed()
         self.kill_at("update", "rename2")
         self.assertEqual((self.root / "demo/demo.exe").read_bytes(), b"2")
-        self.assertEqual((self.root / "demo.old/demo.exe").read_bytes(), b"1")
+        self.assertEqual((self.root / (pk.backup_name("demo") + "/demo.exe")).read_bytes(), b"1")
         self.assertEqual(self.state_bytes(), previous)
         self.assertEqual(self.call("list")[0], 0)
         code, result = self.update_in_process()
         self.assertEqual((code, result["error"]["code"]), (5, "state"))
         self.assertIn("both exist", result["error"]["message"])
-        self.assertTrue((self.root / "demo.old").exists())
+        self.assertTrue((self.root / pk.backup_name("demo")).exists())
 
     def test_kill_after_state_write_aborts_both_present_even_for_identical_pin(self):
         self.installed()
         self.kill_at("update", "state")
         self.assertEqual(pk.read_state(self.root)["demo"]["version"], "2")
-        self.assertTrue((self.root / "demo.old").exists())
+        self.assertTrue((self.root / pk.backup_name("demo")).exists())
         code, result = self.update_in_process()
         self.assertEqual((code, result["error"]["code"]), (5, "state"))
         self.assertIn("both exist", result["error"]["message"])
-        shutil.rmtree(self.root / "demo.old")  # the documented manual fix
+        shutil.rmtree(self.root / pk.backup_name("demo"))  # the documented manual fix
         code, result = self.update_in_process()
         self.assertEqual(code, 0)
         self.assertFalse(result["data"]["changed"])
@@ -837,7 +837,7 @@ class CrashRecoveryTests(fixtures.CrashWorkspace):
     def test_kill_after_install_stage_rename_leaves_unmanaged_dest_to_delete(self):
         self.kill_at("install", "rename1")
         self.assertTrue((self.root / "demo/demo.exe").exists())
-        self.assertFalse((self.root / ".portakit-state.json").exists())
+        self.assertFalse((self.root / pk.STATE_NAME).exists())
         code, result = self.call("install", "demo", downloader=lambda url, dest: dest.write_bytes(self.payload))
         self.assertEqual((code, result["error"]["code"]), (5, "state"))
         self.assertIn("delete or rename", result["error"]["message"])
@@ -866,7 +866,7 @@ class DestIsFileTests(fixtures.InstallWorkspace):
         self.assertEqual(caught.exception.code, "state")
         self.assertEqual((self.root / "demo").read_text(), "file")
         self.assertEqual(self.state_bytes(), previous)
-        self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+        self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
 
 
 class FilesystemEdges(fixtures.FilesystemWorkspace):
@@ -882,11 +882,11 @@ class FilesystemEdges(fixtures.FilesystemWorkspace):
         self.assertEqual(caught.exception.code, "busy")
         self.assertEqual((self.root / "demo/demo.exe").read_bytes(), b"1")
         self.assertEqual(self.state_bytes(), previous)
-        self.assertFalse((self.root / "demo.old").exists())
+        self.assertFalse((self.root / pk.backup_name("demo")).exists())
 
     def test_corrupt_state_rejected_without_touching_managed_files(self):
         self.installed()
-        path = self.root / ".portakit-state.json"
+        path = self.root / pk.STATE_NAME
         for content in [b"{", b"[]", b"\xff", b'{"demo":{"dest":"demo"}}']:
             path.write_bytes(content)
             with self.subTest(content=content), self.assertRaises(pk.PortakitError) as caught:
@@ -916,18 +916,18 @@ class FilesystemEdges(fixtures.FilesystemWorkspace):
         tool, download = self.package("2")
         result = pk.update(tool, self.root, download)
         self.assertEqual(set(result), {"id", "version", "dest", "changed"})
-        self.assertFalse((self.root / "demo.old").exists())
+        self.assertFalse((self.root / pk.backup_name("demo")).exists())
 
     def test_remove_with_orphan_old_deletes_it_even_when_state_write_fails(self):
         previous = self.installed()
-        (self.root / "demo").rename(self.root / "demo.old")
+        (self.root / "demo").rename(self.root / pk.backup_name("demo"))
         with mock.patch.object(pk, "write_state", side_effect=OSError("locked state")):
             with self.assertRaises(pk.PortakitError):
                 pk.remove("demo", self.root)
         # The entry is kept (state written last); a retry finishes.
         self.assertEqual(self.state_bytes(), previous)
         self.assertFalse((self.root / "demo").exists())
-        self.assertFalse((self.root / "demo.old").exists())
+        self.assertFalse((self.root / pk.backup_name("demo")).exists())
         pk.remove("demo", self.root)
         self.assertEqual(pk.read_state(self.root), {})
 
@@ -955,7 +955,7 @@ class DestinationOwnershipTests(fixtures.InstallWorkspace):
                 download.assert_not_called()
                 self.assertEqual(self.state_bytes(), previous)
                 self.assertFalse((self.root / dest).exists())
-                self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+                self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
 
     def test_install_rejects_destination_owned_by_another_state_entry(self):
         self.assert_owned_destination_rejected(cli=False)

@@ -14,7 +14,11 @@ Use `python -I scripts/plugin_health.py --kit Editor.json --root D:\PortableApps
 
 New installs record a bounded SHA-256 inventory for **every extracted file**, including the required DLL and nested libraries, in the plugin receipt state. The no-write `plan` rehashes the installed plugin directory before saying `already-installed`; changed, added or missing files return `blocked-content-drift`. A pre-existing **older receipt without file hashes is accepted for inspection but is blocked as `blocked-legacy-unverified`**, never silently elevated to trusted. Do not delete, replace or regenerate these receipts automatically: reconcile manually with backups, original source archives and separately approved remediation. An unauthorized plugin change is not silently overwritten; the evidence remains available for investigation.
 
-The audit limits plugin tree traversal to 4,096 directory entries, depth 32 and 512 MiB of logical file bytes; links, junctions and special files are refused. The per-file hash receipt is **integrity evidence, not a publisher signature, malware clearance or forensic guarantee**: an attacker with permission to rewrite both installed files and receipts, or concurrent filesystem writes, may defeat a snapshot check. Keep host applications closed when applying plugins. No license/EDR or GUI acceptance is inferred.
+<!-- policy:plugin-bounds -->
+The audit limits plugin tree traversal to 4,096 directory entries, depth 32, and 512 MiB of logical file bytes.
+<!-- /policy:plugin-bounds -->
+
+Links, junctions and special files are refused. The per-file hash receipt is **integrity evidence, not a publisher signature, malware clearance or forensic guarantee**: an attacker with permission to rewrite both installed files and receipts, or concurrent filesystem writes, may defeat a snapshot check. Keep host applications closed when applying plugins. No license/EDR or GUI acceptance is inferred.
 
 This feature is **opt-in** and uses only the two existing SHA-pinned Notepad++ plugins (ComparePlus and JsonTools). It never downloads vendor ZIPs, bundles them into PortaKit, executes a DLL, or adjusts registry/services/driver/Windows PATH. No WinMerge add-on or research-only editor plugin is installable. **The operator must independently verify company-use, transfer, OSS notices and EDR policy before using --policy-approved.** A repository license permits certain uses subject to license terms; it does not prove that your organization has approved this deployment.
 

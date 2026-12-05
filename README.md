@@ -1,6 +1,10 @@
 # portakit
 
-Small Windows portable app manager. Python 3.11+, standard library only. Windows only; run one operation at a time.
+Small Windows portable app manager. Standard library only. Windows only; run one operation at a time.
+
+<!-- policy:python-support -->
+PortaKit requires Python 3.11 or later.
+<!-- /policy:python-support -->
 
 ## Current status and authoritative handoff
 
@@ -29,7 +33,7 @@ python -I portakit.py --archive "D:\Approved\Aegis-4.1.0-ps2.zip" install aegis
 .\portable\aegis\Start-Aegis.cmd
 ```
 
-The menu keeps commands in one PowerShell host and saves user settings under sibling `portable\aegis-data`, outside the managed program directory. The sole primary category is `automation`, so existing `engineering` and `all-curated` category expansion includes it; direct default and legacy selections stay unchanged. Actual Windows PowerShell 2/CLR 2 and production-app acceptance remain `NOT_RUN`; source, algorithm, package and mock checks do not establish production reliability. See [Aegis usage, data preservation and validation scope](docs/AEGIS.md).
+The menu keeps commands in one PowerShell host and saves user settings under sibling `portable\aegis-data`, outside the managed program directory. The [category and profile tables](docs/TOOLSETS.md#mutually-exclusive-primary-domains) show how to select it. Actual Windows PowerShell 2/CLR 2 and production-app acceptance remain `NOT_RUN`; source, algorithm, package and mock checks do not establish production reliability. See [Aegis usage, data preservation and validation scope](docs/AEGIS.md).
 
 ## Air-gapped local vendor archive installation (explicit opt-in)
 
@@ -75,11 +79,13 @@ python -I portakit.py --archive "D:\Approved\7z2604-x64.exe" install 7zip
 
 The 7zip installer is **never executed**: PortaKit checks vendor SHA-256, checks the separate managed 7zr.exe's own installed SHA-256, prevalidates archive member names, case collisions, encryption/symlinks and expanded size, and only then extracts to a private stage and promotes it atomically. Its x64 GUI is not started in CI; context-menu/registry options remain separate, disabled by default.
 
-## Optional categorized toolsets — 10 MECE domains + reusable profiles
+## Optional categorized toolsets and reusable profiles
 
-**Default installation remains unchanged.** Each SHA-256-pinned tool has exactly one **primary functional category**, verified by tests: `files`, `text`, `structured-data`, `system`, `network`, `security`, `development`, `automation`, `documents`, `transfer`. A **profile** composes tools across those boundaries without installing duplicate copies. Historical selector names continue working but are no longer canonical taxonomy categories.
+Each SHA-256-pinned tool has exactly one primary category. Profiles compose categories and individual pins, with one installation per ID. The [toolset guide](docs/TOOLSETS.md) lists current membership.
 
-There are **11 directly installable SHA-pinned tools**, including eight new lightweight ZIP binaries (together ~19.34 MiB compressed): `ripgrep`, `fd`, `fzf`, `bat`, `sd`, `yq`, `delta`, `hyperfine`. A separate [107-tool research register](research/TOOLS_CANDIDATES_20261020.json) includes Windows built-ins and unverified candidates; those are **not** automatically installable.
+<!-- policy:inventory -->
+**20 SHA-pinned installable tools**, 10 primary categories, 12 profiles and 109 canonical register entries. **152 selectable IDs** include 20 pinned tools, 27 OS built-ins and 105 research-only tools.
+<!-- /policy:inventory -->
 
 ```powershell
 .\scripts\Toolsets.cmd list
@@ -94,7 +100,7 @@ There are **11 directly installable SHA-pinned tools**, including eight new ligh
 .\scripts\Toolsets.cmd plan mes-support
 ```
 
-`list` and `plan` do not modify any files or download software. `apply --yes` installs only missing SHA-pinned binaries, skips matching managed versions, never silently updates or overwrites user settings, never registers Explorer context menus, and produces console-mirrored evidence logs. [Detailed domain/profile contracts](docs/TOOLSETS.md) · [107 candidate entries](research/TOOLS_CANDIDATES_20261020.json) · [original enterprise TOP 30](docs/RESEARCH_CORPORATE_OFFLINE_FREE_TOP30_20261020.md).
+`list` and `plan` do not modify any files or download software. `apply --yes` installs only missing SHA-pinned binaries, skips matching managed versions, never silently updates or overwrites user settings, never registers Explorer context menus, and produces console-mirrored evidence logs. [Detailed domain/profile contracts](docs/TOOLSETS.md) · [Research register](research/TOOLS_CANDIDATES_20261020.json) · [original enterprise TOP 30](docs/RESEARCH_CORPORATE_OFFLINE_FREE_TOP30_20261020.md).
 
 ## Commands
 
@@ -116,7 +122,7 @@ For the shipped catalog, updated versions keep additional plugin files under `no
 
 ## Layout, lock, state
 
-Under the root: `<dest>\`, `<dest>.old` (the only backup name), `.portakit-state.json` (`{"id":{"version","sha256","dest"}}`), `.portakit-lock` (held for the whole operation; a second portakit exits 6) and temporary `.portakit-*.tmp` files, wiped at the start of each install, update or remove. `list` reads only the catalog: it takes no lock and does not clean temporary files.
+The [managed layout](docs/SPEC.md#1-root-layout-lock) lists the receipt, locks, backup and temporary paths. Install, update and remove hold the core lock and clean matching temporary files at startup. `list` reads only the catalog: it takes no lock and does not clean temporary files.
 
 An update renames `dest` to `dest.old`, renames the stage to `dest`, writes the state, then deletes `dest.old`. If a crash leaves only `dest.old`, the next `update` renames it back. If both `dest` and `dest.old` exist, the operation stops with exit 5 and the message `... both exist; if <dest> is good delete <dest>.old, else delete <dest> and rename <dest>.old to <dest>`. Do that, then retry. A `dest.old` that could not be deleted after a successful update is reported as one `warning:` line on stderr.
 
@@ -126,19 +132,21 @@ With `--json`, stdout is exactly one object `{"ok","command","data","error"}`; `
 
 `data`: `list` -> `{"items":[catalog entries]}` (human: `id<TAB>version`); install/update -> `{"id","version","dest","changed"}`; remove -> `{"id"}`.
 
+<!-- policy:exits -->
 | Exit | error.code | Meaning |
 | --- | --- | --- |
-| 0 | - | success (including a no-op update) |
-| 1 | usage | bad args, flags or arity; unknown ID for install |
-| 2 | catalog | invalid catalog |
-| 3 | fetch | network, HTTP, size cap or SHA256 mismatch |
-| 4 | archive | corrupt zip, zip-slip, links, duplicates |
-| 5 | state | bad state; already installed / not installed / not in catalog; dest changed; dest is a file, link or unmanaged folder; `dest` and `dest.old` both exist; any other filesystem failure |
-| 6 | busy | lock held by another portakit, or the target is in use by a running app |
+| 0 | - | Success, including no-op update |
+| 1 | usage | Bad arguments or unknown install ID |
+| 2 | catalog | Invalid catalog |
+| 3 | fetch | Network, HTTP, size cap or SHA-256 mismatch |
+| 4 | archive | Corrupt archive, unsafe path, link or duplicate |
+| 5 | state | Invalid receipt or managed destination, or filesystem failure |
+| 6 | busy | Lock held or sharing violation while renaming or deleting a destination |
+<!-- /policy:exits -->
 
 ## Catalog
 
-`catalog.json`, beside `portakit.py`, holds `{"tools": [...]}`. Every entry is `id`, `version`, `url` (a pinned release asset), `sha256` (64 hex), `artifact` (`zip` or `exe`; an exe installs as `ID.exe`), `dest` (one folder name) and optional `preserveOnUpdate` and `preserveMissingOnUpdate`. Downloads are capped at 100 MiB and verified before extraction; each install or changed/repair update downloads again (no cache). Mutable URLs with a `latest` path segment are rejected.
+`catalog.json`, beside `portakit.py`, holds `{"tools": [...]}`. Every entry is `id`, `version`, `url` (a pinned release asset), `sha256` (64 hex), `artifact` (`zip` or `exe`; an exe installs as `ID.exe`), `dest` (one folder name) and optional `preserveOnUpdate` and `preserveMissingOnUpdate`. Downloads are verified before extraction and subject to the [archive bounds](docs/SPEC.md#archive-bounds); each install or changed/repair update downloads again (no cache). Mutable URLs with a `latest` path segment are rejected.
 
 Digests: the notepad++ digest comes from the [release notes](https://github.com/notepad-plus-plus/notepad-plus-plus/releases/tag/v8.7.5), winmerge from the [Scoop manifest](https://github.com/ScoopInstaller/Extras/blob/777b50f8467b011b55f20a8790f2d8712b839663/bucket/winmerge.json) and jq from the [Scoop manifest](https://github.com/ScoopInstaller/Main/blob/da6f69ed0016a805c16d9d3d78386068a409da3a/bucket/jq.json). These are published hashes, not locally computed ones.
 
@@ -218,7 +226,11 @@ The read-only verifier cross-checks the SHA-256 sidecar, ZIP entries, per-file m
 
 ## Verification and releases
 
-Pull requests and `main` run the [Windows regression workflow](.github/workflows/windows-tests.yml) on Python 3.11 and 3.14. It uses mocks (no real app downloads). Before publishing, follow the [manual release acceptance checklist](docs/RELEASE_CHECKLIST.md), including isolated live downloads and full catalog verification. CI does not publish releases.
+Pull requests and `main` run the [Windows regression workflow](.github/workflows/windows-tests.yml) with the matrix below. It uses mocks (no real app downloads). Before publishing, follow the [manual release acceptance checklist](docs/RELEASE_CHECKLIST.md), including isolated live downloads and full catalog verification. CI does not publish releases.
+
+<!-- policy:python-ci -->
+The Windows regression matrix runs Python 3.11 and 3.14.
+<!-- /policy:python-ci -->
 
 ## Tests
 

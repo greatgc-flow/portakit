@@ -24,6 +24,29 @@ foreach ($name in @('AegisLayoutProfile','AegisPendingMoves','AegisLastResult','
     $savedGlobals[$name]=@{Exists=($null -ne $variable);Value=$null};if ($null -ne $variable) {$savedGlobals[$name].Value=$variable.Value}
 }
 try {
+    Invoke-StorageV4Case 'S-SessionPath' 'Only the OS session subtree is checked for reparse points' {
+        $profileBase=Join-Path $testTemp 'relocated-profile'
+        $localAppData=Join-Path $profileBase 'Local'
+        $session=Join-Path $localAppData 'PortaKit-Aegis-Session-1'
+        $record=Join-Path $session 'pending-move.xml'
+        $visited=New-Object System.Collections.ArrayList
+        $mockAttributes=@{$profileBase=[IO.FileAttributes]::ReparsePoint}
+        function Get-AegisSharedMoveDirectory { return $session }
+        function Get-AegisPathAttributes {
+            param([string]$Path)
+            [void]$visited.Add($Path)
+            if ($mockAttributes.ContainsKey($Path)) { return $mockAttributes[$Path] }
+            return [IO.FileAttributes]::Normal
+        }
+        Assert-AegisSharedMovePlainPath $record
+        Assert-StorageV4 (($visited -join '|') -eq ($record+'|'+$session)) 'Checked outside the session subtree.'
+        foreach ($path in @($session,$record)) {
+            $mockAttributes[$path]=[IO.FileAttributes]::ReparsePoint
+            Assert-StorageV4Throws { Assert-AegisSharedMovePlainPath $record }
+            $mockAttributes.Remove($path)
+        }
+        Assert-StorageV4Throws { Assert-AegisSharedMovePlainPath (Join-Path ($session+'-other') 'pending-move.xml') }
+    }
     $csv=Join-Path $testTemp 'processes.csv';$xml=Join-Path $testTemp 'home.xml'
     $rules=@(ConvertTo-AegisRules @(@{Id='terminal';ProcessName='putty';Title='작업 <A> & B';Tier=2;GroupId='work';Priority=100;GroupPriority=100;GroupWeight=2;SizeMode='Exact';Width=500;Height=340}))
     $options=New-AegisOptions @{Weights=@{3=40;2=40;1=20}}

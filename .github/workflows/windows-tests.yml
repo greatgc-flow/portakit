@@ -35,6 +35,15 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: Read managed layout names
+        shell: pwsh
+        run: |
+          $layout = @(python -I scripts/managed_layout.py state evidence catalog)
+          if ($LASTEXITCODE -ne 0 -or $layout.Count -ne 3) { throw 'Cannot read managed layout' }
+          "PORTAKIT_STATE_NAME=$($layout[0])" >> $env:GITHUB_ENV
+          "PORTAKIT_EVIDENCE_DIR=$($layout[1])" >> $env:GITHUB_ENV
+          "PORTAKIT_CATALOG_NAME=$($layout[2])" >> $env:GITHUB_ENV
+
       - name: Run offline regression suite
         run: python -I -m unittest discover -s tests -v
 
@@ -66,7 +75,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $canonical = Get-Content -Raw 'research/TOOLS_CANDIDATES_20261020.json' | ConvertFrom-Json
           $intake = Get-Content -Raw 'research/INTAKE_ENTERPRISE_PORTABLE_20261025.json' | ConvertFrom-Json
-          $knownIds = @($canonical.tools.id) + @($intake.records |
+          $pins = Get-Content -Raw $env:PORTAKIT_CATALOG_NAME | ConvertFrom-Json
+          $knownIds = @($pins.tools.id) + @($canonical.tools.id) + @($intake.records |
             Where-Object { $_.stage -eq 'NEW_RESEARCH_ONLY' } | ForEach-Object { $_.id })
           $expectedCount = @($knownIds | Sort-Object -Unique).Count
           $list = @(python -I scripts/my_toolkit.py list --all)
@@ -237,7 +247,7 @@ jobs:
           python -I -c "import ast,pathlib; ast.parse(pathlib.Path('scripts/gui_acceptance.py').read_text(encoding='utf-8'))"
           if ($LASTEXITCODE -ne 0) { throw 'GUI acceptance parser failed' }
           $meta = Get-Content -LiteralPath 'research/SYSINTERNALS_NETWORK_REVIEW_20261021.json' -Raw | ConvertFrom-Json
-          $cat = Get-Content -LiteralPath 'catalog.json' -Raw | ConvertFrom-Json
+          $cat = Get-Content -LiteralPath $env:PORTAKIT_CATALOG_NAME -Raw | ConvertFrom-Json
           if ($meta.policy -ne 'OFFICIAL_DIRECT_DOWNLOAD_SHA_PINNED_NO_REDISTRIBUTION') {
             throw 'Sysinternals official-direct-download policy must remain explicit'
           }
@@ -294,7 +304,7 @@ jobs:
           }
           # The real managed-pin validator now runs in the shell-menu CLI.
           # Use source-catalog exact pins, not invented version/hash fixtures.
-          $catalog = Get-Content -LiteralPath 'catalog.json' -Raw | ConvertFrom-Json
+          $catalog = Get-Content -LiteralPath $env:PORTAKIT_CATALOG_NAME -Raw | ConvertFrom-Json
           $state = @{}
           foreach ($id in @('notepad++', 'winmerge')) {
             $rows = @($catalog.tools | Where-Object { $_.id -eq $id })
@@ -306,7 +316,7 @@ jobs:
               sha256 = [string]$pin.sha256
             }
           }
-          [System.IO.File]::WriteAllText((Join-Path $root '.portakit-state.json'),
+          [System.IO.File]::WriteAllText((Join-Path $root $env:PORTAKIT_STATE_NAME),
                                          ($state | ConvertTo-Json -Depth 4))
           try {
             foreach ($id in @('notepad++', 'winmerge')) {

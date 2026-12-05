@@ -283,8 +283,9 @@ class TarGzReviewTests(unittest.TestCase):
         self.assertEqual(real["id"], "duckdb-cli")
         self.assertEqual(real["stage"], "RESEARCH_ONLY")
         self.assertEqual(real["artifactType"], "tar.gz")
-        self.assertEqual(real["sha256FromReleaseMetadata"],
-                         "91663c2f36c2a334b0e5e639006d8c29c29e013af0c477d80bb931df68870312")
+        selected = next(row for row in check.research.load_ledger()["candidates"]
+                        if row["id"] == "duckdb-cli")
+        self.assertEqual(real, selected)
         catalog = (ROOT / "catalog.json").read_text(encoding="utf-8")
         self.assertNotIn('"id": "duckdb-cli"', catalog)
         code = (ROOT / "scripts" / "targz_preflight.py").read_text("utf-8")

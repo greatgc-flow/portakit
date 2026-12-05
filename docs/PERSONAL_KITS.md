@@ -64,7 +64,9 @@ Use `scripts\MyToolkit.cmd plugins` for 6 separately named choices; during creat
 
 After installing explicitly authorized pinned tools, run `python -I scripts/kit_footprint.py --kit MyKit.json --root D:\\MyPortableApps --max-mib 100`; add `--out MyKit.footprint.json` for a new-only JSON + exact console evidence log. This is **logical bytes measured only for existing managed pinned directories**, not a promise that pending/OS-only tools occupy zero space, nor physical NTFS allocation. [Full guide](FOOTPRINT_AUDIT.md). Unknown selections are not treated as a passing size budget.
 
-> **Updated 2026-10-30:** 151 selectable IDs = 19 currently SHA-pinned + 27 OS built-ins + 105 research-only; installable *software choices* are only the current pinned subset. This does not certify corporate approval or vendor binary redistribution. For current authority use `catalog.json` and the research ledgers, not older historical handoffs.
+<!-- policy:inventory -->
+**20 SHA-pinned installable tools**, 10 primary categories, 12 profiles and 109 canonical register entries. **152 selectable IDs** include 20 pinned tools, 27 OS built-ins and 105 research-only tools.
+<!-- /policy:inventory -->
 
 
 ## Metadata-only offline source checklist
@@ -126,7 +128,7 @@ scripts\MyToolkitGUI.cmd
 python -I scripts/toolkit_picker.py
 ```
 
-The GUI is **optional**. Some embedded Python runtimes do not ship Tk; if it is unavailable or the desktop is headless, fall back to the fully supported `scripts\MyToolkit.cmd` commands below. GUI filters on all known IDs (current union 151, dynamic), on primary domain, and on explicit state **READY** (immutable catalog pins only), **OS_ONLY** (Windows built-in, informational) or **RESEARCH_ONLY** (unverified, never installed). Search supports Unicode and casefold. Multi-select highlighted, add all filtered, remove, approved-only, clear, add an existing *pinned-only* preset. Save a *new* `KIT.json` and exact console-mirrored `KIT.log` with no overwrite; optionally import existing `KIT.json`, with full schema/hash/pin verification. Old research candidates remain locked as research even if later promoted in the current catalog until the user deliberately deselects and reselects them.
+The GUI is **optional**. Some embedded Python runtimes do not ship Tk; if it is unavailable or the desktop is headless, fall back to the fully supported `scripts\MyToolkit.cmd` commands below. GUI filters on all known IDs (from the current inventory), on primary domain, and on explicit state **READY** (immutable catalog pins only), **OS_ONLY** (Windows built-in, informational) or **RESEARCH_ONLY** (unverified, never installed). Search supports Unicode and casefold. Multi-select highlighted, add all filtered, remove, approved-only, clear, add an existing *pinned-only* preset. Save a *new* `KIT.json` and exact console-mirrored `KIT.log` with no overwrite; optionally import existing `KIT.json`, with full schema/hash/pin verification. Old research candidates remain locked as research even if later promoted in the current catalog until the user deliberately deselects and reselects them.
 
 **Safety-first interface:** the GUI only selects and saves. It deliberately has **no install/build/auto-download** button. Then inspect `scripts\MyToolkit.cmd plan --kit KIT.json` and separately authorize `scripts\MyToolkit.cmd build --kit KIT.json --yes`; any research-only item blocks building unless `--skip-pending` explicitly opts into an approved subset. Offline `--offline-dir` still requires original separately legally acquired, locally SHA-verified vendor archives. No program is automatically elevated, executed, redistributed or modified by the GUI.
 
@@ -137,21 +139,21 @@ The GUI is **optional**. Some embedded Python runtimes do not ship Tk; if it is 
 
 ## A. One model, every tool selectable, each in exactly one primary domain
 
-`scripts/MyToolkit.cmd` / `python -I scripts/my_toolkit.py` covers the *union* of the 108-entry canonical research register and the 43 unique research-only new software families from the supplied enterprise report: **151 unique selectable IDs** at this checkpoint, with 10 primary functional domains and cross-domain presets. Four statuses matter:
-- `READY`: **19** current immutable SHA-pinned `catalog.json` installable tools; only these can be installed by PortaKit after explicit consent.
-- `RESEARCH_ONLY`: **105** candidates (62 existing research-only, 43 newly inventoried); selectable/savable but **never downloaded or installed** until independent vendor/license/EDR/Windows approval and reviewed catalogue promotion.
-- `OS_ONLY`: **27** Windows built-ins (some depend on OS optional features); selectable as notes; **never copied/installed** by PortaKit. They may not be present on every Windows image.
-- **Category / preset**: compose only current 19 SHA-pinned entries, de-duplicate by ID, no scope creep if candidates appear later. Every ID belongs to exactly one primary domain; optional personal profiles are intentionally many-to-many.
+The selectors cover the catalog, canonical research register, and new research-only intake. Four statuses matter:
+- `READY`: Current immutable SHA-pinned `catalog.json` installable tools; only these can be installed by PortaKit after explicit consent.
+- `RESEARCH_ONLY`: Research candidates from the register and intake; selectable/savable but **never downloaded or installed** until independent vendor/license/EDR/Windows approval and reviewed catalogue promotion.
+- `OS_ONLY`: Windows built-ins (some depend on OS optional features); selectable as notes; **never copied/installed** by PortaKit. They may not be present on every Windows image.
+- **Category / preset**: compose only current SHA-pinned entries, de-duplicate by ID, no scope creep if candidates appear later. Every ID belongs to exactly one primary domain; optional personal profiles are intentionally many-to-many.
 
-All 151 selectable *IDs* do not imply all 151 are ready-made portable EXEs or that a family (e.g. a simulator SDK) is a complete runnable product.
+Selectable IDs include software families and tools that may lack ready-made portable EXEs.
 
 ## B. Commands (copy/paste from repository root in an approved nonproduction Windows workstation)
 
 ```cmd
-rem Explore current SHA-pinned installable entries (19 as of 2026-10-30) (does not create files)
+rem Explore current SHA-pinned installable entries (does not create files)
 scripts\MyToolkit.cmd list
 
-rem Browse all 151 candidates, filter by exactly one domain
+rem Browse all candidates, filter by exactly one domain
 scripts\MyToolkit.cmd list --all
 scripts\MyToolkit.cmd list --all --category network
 
@@ -200,6 +202,6 @@ Per-tool install is transactional; **whole-batch atomicity is not promised**. Al
 
 ## E. Regression and future growth
 
-`tests/test_my_toolkit.py` validates 151 ID union, exact stage partition, profiles/categories selection and dedup, safe JSON evidence, no overwrite, pin locking, tampering, all-research block, explicit partial safe build, built-in-only no-op and 7-Zip prerequisite. Windows CI runs on Python 3.11 and 3.14 and checks isolated CLI `-I` imports.
+`tests/test_my_toolkit.py` validates the inventory union, exact stage partition, profiles/categories selection and dedup, safe JSON evidence, no overwrite, pin locking, tampering, all-research block, explicit partial safe build, built-in-only no-op and 7-Zip prerequisite. Windows CI checks isolated CLI `-I` imports. See the [Python regression matrix](../README.md#verification-and-releases).
 
 Newly approved software should enter the canonical research and SHA-pinned install catalog only after independent review and separate PR; personal kits are not a shortcut into the trust boundary. Optional portable UI/wizard, device independent size budgeting and license-compliant export bundles can follow after verified user need.

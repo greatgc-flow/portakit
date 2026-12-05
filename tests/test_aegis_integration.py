@@ -30,8 +30,11 @@ def snapshot(directory):
 class AegisIntegrationTests(fixtures.InstallWorkspace):
     @classmethod
     def setUpClass(cls):
-        cls.tool = CORE.load_catalog(REPO / "catalog.json")["aegis"]
+        cls.release_pin = CORE.load_catalog(CORE.DEFAULT_CATALOG)["aegis"]
         cls.archive_bytes = ARCHIVE.read_bytes()
+        # Exercise lifecycle with today's local build while the immutable
+        # transport pin is tested independently below.
+        cls.tool = dict(cls.release_pin, sha256=hashlib.sha256(cls.archive_bytes).hexdigest())
         with zipfile.ZipFile(ARCHIVE) as archive:
             prefix = "Aegis-" + cls.tool["version"] + "/"
             names = [name for name in archive.namelist() if not name.endswith("/")]
@@ -70,8 +73,8 @@ class AegisIntegrationTests(fixtures.InstallWorkspace):
 
     def assert_clean_install(self):
         self.assertEqual(snapshot(self.root / "aegis"), self.members)
-        self.assertFalse((self.root / "aegis.old").exists())
-        self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+        self.assertFalse((self.root / CORE.backup_name("aegis")).exists())
+        self.assertEqual(list(self.root.glob(CORE.INSTALLER_TEMP_GLOB)), [])
         self.assert_user_data_unchanged()
 
     def install(self):
@@ -104,8 +107,9 @@ class AegisIntegrationTests(fixtures.InstallWorkspace):
             self.tool["url"],
             r"\Ahttps://raw\.githubusercontent\.com/greatgc-flow/portakit/"
             r"[0-9a-f]{40}/assets/aegis/Aegis-4\.1\.0-ps2\.zip\Z")
-        self.assertEqual(self.tool["sha256"],
-                         hashlib.sha256(self.archive_bytes).hexdigest())
+        self.assertEqual(self.release_pin["sha256"],
+                         hashlib.sha256(self.archive_bytes).hexdigest(),
+                         "Promote the exact rebuilt ZIP and its commit-addressed URL together")
         self.assertEqual(self.tool.get("preserveOnUpdate", []), [])
         self.assertEqual(self.tool.get("preserveMissingOnUpdate", []), [])
 
@@ -124,7 +128,7 @@ class AegisIntegrationTests(fixtures.InstallWorkspace):
 
         CORE.remove("aegis", self.root)
         self.assertFalse((self.root / "aegis").exists())
-        self.assertFalse((self.root / "aegis.old").exists())
+        self.assertFalse((self.root / CORE.backup_name("aegis")).exists())
         self.assertEqual(CORE.read_state(self.root), {})
         self.assert_user_data_unchanged()
         self.assertEqual(ARCHIVE.read_bytes(), self.archive_bytes)
@@ -141,8 +145,8 @@ class AegisIntegrationTests(fixtures.InstallWorkspace):
         with self.assertRaisesRegex(CORE.PortakitError, "SHA256 mismatch"):
             CORE.install(self.tool, self.root, self.offline(self.tampered_archive()))
         self.assertFalse((self.root / "aegis").exists())
-        self.assertFalse((self.root / ".portakit-state.json").exists())
-        self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+        self.assertFalse((self.root / CORE.STATE_NAME).exists())
+        self.assertEqual(list(self.root.glob(CORE.INSTALLER_TEMP_GLOB)), [])
         self.assert_user_data_unchanged()
 
     def test_tampered_update_keeps_prior_program_state_and_user_data(self):
@@ -152,16 +156,14 @@ class AegisIntegrationTests(fixtures.InstallWorkspace):
         with self.assertRaisesRegex(CORE.PortakitError, "SHA256 mismatch"):
             CORE.update(self.tool, self.root, self.offline(self.tampered_archive()))
         self.assertEqual(snapshot(self.root), before)
-        self.assertFalse((self.root / "aegis.old").exists())
+        self.assertFalse((self.root / CORE.backup_name("aegis")).exists())
 
     def test_wrong_catalog_digest_cannot_install_the_actual_zip(self):
-        incorrect = dict(self.tool)
-        incorrect["sha256"] = ("0" if self.tool["sha256"][0] != "0" else "1") + \
-            self.tool["sha256"][1:]
+        incorrect = dict(self.tool, sha256="0" * 64)
         with self.assertRaisesRegex(CORE.PortakitError, "SHA256 mismatch"):
             CORE.install(incorrect, self.root, self.offline())
         self.assertFalse((self.root / "aegis").exists())
-        self.assertFalse((self.root / ".portakit-state.json").exists())
+        self.assertFalse((self.root / CORE.STATE_NAME).exists())
         self.assert_user_data_unchanged()
 
     def test_saved_personal_selection_locks_version_digest_and_destination(self):

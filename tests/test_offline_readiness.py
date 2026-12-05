@@ -225,7 +225,7 @@ class OfflineReadinessTests(unittest.TestCase):
         # Synthetic installed payload marker: do not fake a healthy install
         # with an empty directory, and never execute any vendor binary.
         (install_dir / "synthetic-contents.txt").write_text("fixture", encoding="utf-8")
-        (self.root / ".portakit-state.json").write_text(
+        (self.root / ready.kit.core.STATE_NAME).write_text(
             json.dumps({"jq": {"version": pin["version"],
                                 "sha256": pin["sha256"],
                                 "dest": pin["dest"]}}),
@@ -247,7 +247,7 @@ class OfflineReadinessTests(unittest.TestCase):
         pin = self.pins["jq"]
         self.root.mkdir()
         (self.root / pin["dest"]).mkdir()
-        (self.root / ".portakit-state.json").write_text(
+        (self.root / ready.kit.core.STATE_NAME).write_text(
             json.dumps({"jq": {"version": pin["version"],
                                 "sha256": pin["sha256"],
                                 "dest": pin["dest"]}}),
@@ -269,7 +269,7 @@ class OfflineReadinessTests(unittest.TestCase):
         # Synthetic installed payload marker: do not fake a healthy install
         # with an empty directory, and never execute any vendor binary.
         (install_dir / "synthetic-contents.txt").write_text("fixture", encoding="utf-8")
-        (self.root / ".portakit-state.json").write_text(
+        (self.root / ready.kit.core.STATE_NAME).write_text(
             json.dumps({"jq": {"version": pin["version"],
                                 "sha256": pin["sha256"],
                                 "dest": pin["dest"]}}),

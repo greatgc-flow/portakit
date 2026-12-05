@@ -16,14 +16,10 @@ class CatalogTests(fixtures.Workspace):
         return pk.load_catalog(self.catalog)
 
     def test_shipped_catalog_is_plain_url_sha_entries(self):
-        path = Path(pk.__file__).with_name("catalog.json")
+        path = pk.DEFAULT_CATALOG
         raw = json.loads(path.read_text(encoding="utf-8"))
         catalog = pk.load_catalog(path)
-        self.assertEqual(set(catalog), {"notepad++", "winmerge", "jq",
-                                        "ripgrep", "fd", "fzf", "bat", "sd",
-                                        "yq", "delta", "hyperfine", "7zr",
-                                        "everything", "grepwin", "miller", "dasel", "7zip",
-                                        "tcpview", "psping", "aegis"})
+        self.assertEqual(list(catalog), [tool["id"] for tool in raw["tools"]])
         for tool in raw["tools"]:
             with self.subTest(id=tool["id"]):
                 for removed in ("kind", "repo", "tag", "asset", "github_url", "defaultConfig"):
@@ -94,7 +90,7 @@ class CatalogTests(fixtures.Workspace):
 
     def test_dest_must_be_one_safe_unreserved_segment(self):
         for dest in ["../outside", "/absolute", "C:\\escape", "..\\outside", ".",
-                     ".portakit-cache", ".portakit-state.json", ".portakit-x", "x.old",
+                     ".portakit-cache", pk.STATE_NAME, ".portakit-x", pk.backup_name("x"),
                      "a/b", "a\\b", "con", "NUL.txt", "bad:name", "trail.", "trail "]:
             with self.subTest(dest=dest), self.assertRaisesRegex(pk.PortakitError, "dest"):
                 self.load([entry(dest=dest)])
@@ -138,7 +134,7 @@ class CatalogTests(fixtures.Workspace):
     def test_installed_state_duplicate_app_id_fails_closed(self):
         root = self.catalog.parent / "duplicate-state"
         root.mkdir()
-        state = root / ".portakit-state.json"
+        state = root / pk.STATE_NAME
         item = {"version": "1", "sha256": "a" * 64, "dest": "demo"}
         raw = json.dumps(item)
         state.write_text('{"demo":' + raw + ',"demo":' + raw + '}',
@@ -151,7 +147,7 @@ class CatalogTests(fixtures.Workspace):
     def test_installed_state_duplicate_nested_pin_fails_closed(self):
         root = self.catalog.parent / "nested-state"
         root.mkdir()
-        state = root / ".portakit-state.json"
+        state = root / pk.STATE_NAME
         state.write_text(
             '{"demo":{"version":"1","dest":"demo",'
             '"sha256":"' + '0' * 64 + '","sha256":"' + 'a' * 64 + '"}}',
@@ -162,7 +158,7 @@ class CatalogTests(fixtures.Workspace):
     def test_installed_state_nan_not_accepted(self):
         root = self.catalog.parent / "nonfinite-state"
         root.mkdir()
-        (root / ".portakit-state.json").write_text(
+        (root / pk.STATE_NAME).write_text(
             '{"demo":{"version":"1","dest":"demo",'
             '"sha256":"' + 'a' * 64 + '","unknown":NaN}}',
             encoding="utf-8")

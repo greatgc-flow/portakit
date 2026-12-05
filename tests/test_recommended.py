@@ -52,8 +52,8 @@ class RecommendedTests(fixtures.InstallWorkspace):
         with self.assertRaisesRegex(pk.PortakitError, "SHA256"):
             pk.install(tool, self.root, downloader, recommended=True)
         self.assertFalse((self.root / "demo").exists())
-        self.assertFalse((self.root / ".portakit-state.json").exists())
-        self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+        self.assertFalse((self.root / pk.STATE_NAME).exists())
+        self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
 
     def test_missing_required_plugin_dll_rolls_back(self):
         tool, _ = self.profile()
@@ -114,8 +114,8 @@ class RecommendedTests(fixtures.InstallWorkspace):
             pk.install(tool, self.root, download, recommended=True)
         self.assertEqual(caught.exception.code, "archive")
         self.assertFalse((self.root / "demo").exists())
-        self.assertFalse((self.root / ".portakit-state.json").exists())
-        self.assertEqual(list(self.root.glob(".portakit-*.tmp")), [])
+        self.assertFalse((self.root / pk.STATE_NAME).exists())
+        self.assertEqual(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)), [])
 
     def test_normal_winmerge_install_remains_unchanged_even_if_bundled_plugin_absent(self):
         tool, download = self.package(

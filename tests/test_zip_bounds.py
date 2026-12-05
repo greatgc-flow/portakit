@@ -61,7 +61,7 @@ class ZipBoundsRollbackTests(fixtures.InstallWorkspace):
         self.assertEqual(caught.exception.code, "archive")
         self.assertEqual(self.state_bytes(), original_state)
         self.assertEqual((self.root / "demo" / "demo.exe").read_bytes(), b"1")
-        self.assertFalse(list(self.root.glob(".portakit-*.tmp")))
+        self.assertFalse(list(self.root.glob(pk.INSTALLER_TEMP_GLOB)))
 
 
 if __name__ == "__main__":

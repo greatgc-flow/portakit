@@ -4,7 +4,10 @@
 
 ## Current open items (2026-12-05)
 
-**Now:** cleanup phase 2, split by dependency into 2a (items 7, 9 + L-4; branch `refactor/core-tx-2a`) and 2b (item 12 + L-5, L-6; branch `refactor/aegis-build-2b`), both in progress from main `e153819` (delegated to cx). Then 2c (8, 10, 11 + L-1, L-7) and 2d (13, 14, after 12). Item 7 is a data-loss path: two independent reviews.
+**Now:** owner merges PR #145 (2b: item 12 + L-5, L-6) and PR #146 (2a: items 7, 9 + L-4) with merge commits; both approved (cx + lead review) and CI green. Then: drop the remaining `sys.path.insert` in `scripts/build_aegis_package.py` and `tools/aegis/dev_build.py` (L-4 rest), 2c (8, 10, 11 + L-1, L-7), 2d (13, 14).
+
+- #145: `build_aegis_package.py --check --verify-pin-commit --baseline <base>` checks parts -> engine -> ZIP -> catalog, the pinned commit's ZIP blob, and that a published version is never reused with a new digest (4.1.0 was rebuilt 3 times before this rule; the next Aegis payload change needs a new version).
+- #146: `staged_commit`/`recover_backup` share the deploy/configure transaction; owner decision 2026-12-05: `cleanup_own_output` keeps check-then-unlink, the residual race is documented and a handle-based delete is in `docs/BACKLOG.md`.
 
 - PR #141 (Aegis) merged as `c1a1d52` after two review rounds (6 findings fixed, pending-move record per user with explicit reset). Real PS2/CLR2 and real desktop moves remain `NOT_RUN`.
 - PR #143 (phase 1a, items 15, 16, 19, 21, 23 + junction fix) merged as `964ed1d`; PR #142 closed as superseded.

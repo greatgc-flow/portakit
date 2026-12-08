@@ -2,20 +2,15 @@
 
 > **Purpose:** public-safe incremental handoff, not a transcript or private-memory export. **Source of truth:** latest live `main` and Git tree, validated `catalog.json` and `toolsets.json`, tests and CI. **Baseline BEFORE this handoff:** `8e1d1250edef433a96392815bbe9b6c689218c75`; later commits supersede it. Repository visibility: **PUBLIC**. Do NOT upload internal employer data, server IP/credentials, chat transcripts, personal memories or third-party vendor binaries.
 
-## Current open items (2026-12-05)
+## Current state (2026-12-08) — read only this section; everything below is historical reference
 
-**Now:** owner merges PR #145 (2b: item 12 + L-5, L-6) and PR #146 (2a: items 7, 9 + L-4) with merge commits; both approved (cx + lead review) and CI green. Then: drop the remaining `sys.path.insert` in `scripts/build_aegis_package.py` and `tools/aegis/dev_build.py` (L-4 rest), 2c (8, 10, 11 + L-1, L-7), 2d (13, 14).
+**Now:** owner merges PR #145 (2b) and #146 (2a) with merge commits (both approved by cx + lead, CI green). Next: remove the last `sys.path.insert` in `scripts/build_aegis_package.py` and `tools/aegis/dev_build.py` (L-4 rest); then 2c = audit 8, 10, 11 + L-1 (live-smoke test only checks text presence) + L-7 (`sync_policy_docs` re-encodes Policy.ps1 knowledge); then 2d = 13, 14; then phase 3 docs (1–6, 33). Plan: [CLEANUP_AUDIT_20261205.md](CLEANUP_AUDIT_20261205.md).
 
-- #145: `build_aegis_package.py --check --verify-pin-commit --baseline <base>` checks parts -> engine -> ZIP -> catalog, the pinned commit's ZIP blob, and that a published version is never reused with a new digest (4.1.0 was rebuilt 3 times before this rule; the next Aegis payload change needs a new version).
-- #146: `staged_commit`/`recover_backup` share the deploy/configure transaction; owner decision 2026-12-05: `cleanup_own_output` keeps check-then-unlink, the residual race is documented and a handle-based delete is in `docs/BACKLOG.md`.
-
-- PR #141 (Aegis) merged as `c1a1d52` after two review rounds (6 findings fixed, pending-move record per user with explicit reset). Real PS2/CLR2 and real desktop moves remain `NOT_RUN`.
-- PR #143 (phase 1a, items 15, 16, 19, 21, 23 + junction fix) merged as `964ed1d`; PR #142 closed as superseded.
-- PR #144 (phase 1b, items 17, 18, 20, 22, 24 + #143 review Lows) merged with a merge commit as `fdfaf06`; catalog Aegis pin `81397b5` is on main. Review: 2 High fixed (live-smoke hashtable key case, `my_toolkit` 7zr check), delta re-review approved; live `pinned-archives` smoke green. Deferred Lows: L-1 live-smoke test checks text presence; L-4 new `sys.path.insert(0)` calls; L-5 Layout/Native parts depend on Policy.ps1 load order; L-6 pin URL at a branch commit (safe only with merge commits); L-7 `sync_policy_docs` re-encodes some Policy.ps1 knowledge.
-- Core `portakit.py` must stay self-contained (no sibling-module imports); its SFX trust gate owns `7zr.exe`, tied to `tool_executables.py` by a drift test.
-- Cleanup plan: [CLEANUP_AUDIT_20261205.md](CLEANUP_AUDIT_20261205.md) (24 items). Order: 1a (15, 16, 19, 21, 23) → 1b (17, 18, 20, 22, 24) → 2 sources (7–14) → 3 docs (1–6, 33 → 17 top-level docs). One PR per phase; merge before the next.
-- Aegis ZIP rule: any change that rebuilds the ZIP needs a follow-up pin commit after push, and the PR must merge with a merge commit so the pinned commit stays on main.
-- Issues #25, #27, #36: final-user acceptance items (see each issue's 2026-11-01 ownership note). The checkpoint row below ("0 open") is historical.
+- Rules: `portakit.py` imports no sibling modules (drift test). Data-loss and release-tooling changes get two independent reviews. One PR per phase, merged before the next; at most 2 open branches.
+- Aegis: a ZIP rebuild needs a new version, a follow-up pin commit and a merge-commit merge; CI runs `build_aegis_package.py --check --verify-pin-commit --baseline <base>`.
+- Known limit (owner decision 2026-12-05): `cleanup_own_output` check-then-unlink race; handle-based delete is in `docs/BACKLOG.md`.
+- NOT RUN: real PS2/CLR2, real desktop moves, live vendor archives. Issues #25, #27, #36 are final-user acceptance items.
+- Delegation: cx cannot commit in linked worktrees (sandbox), so the lead commits; put worktrees under `_sys/data/temp/`.
 
 ## Start here — authority and reading order
 
